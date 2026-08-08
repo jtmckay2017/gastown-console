@@ -24,6 +24,7 @@ import beads
 import dispatch
 import edit
 import flight
+import latest
 import models
 import panes
 import queued
@@ -115,6 +116,19 @@ def planned_work():
     return backlog.by_rig(_status(), TOWN) if _status() is not None else (None, COLD)
 
 
+def latest_runs():
+    """The "latest" read: what each rig declares as "the latest, running", and what its
+    current or last run of it did. Two small files and a seek to the end of a log per rig
+    — cheap enough to sit at a fast cadence, which is what makes a build's progress
+    visible while it happens. See latest.py; the write beside it is `run-latest`.
+
+    It also carries whether this console may run anything at all, because that is decided
+    by where the server is bound and the front end has to know. A second `_page()` marker
+    would have been the other way to say it, and the note on that function says a second
+    marker means something belongs in a read instead. This is that something."""
+    return latest.state(_status(), TOWN, LOCAL) if _status() is not None else (None, COLD)
+
+
 # name -> (source, seconds between background refreshes). A source is `gt` argv —
 # every one read-only — or a callable returning (data, error) for a read that is not
 # a `gt` call at all. Either way this table stays the one place a read is declared.
@@ -136,6 +150,11 @@ READS = {
     # every rig. A plan is not a live signal — it changes when somebody files or closes
     # a bead, not between two blinks — so it is read on the order of minutes.
     "backlog":     (planned_work, 180),
+    # Faster than its own cost would demand, because this is the one panel somebody sits
+    # and watches: it is the progress of a build they just started, and a twenty-minute
+    # Unity step with a thirty-second heartbeat reads as a hung console. Cheap enough to
+    # afford it — two small files and a log tail per rig, no `gt`, no `bd`, no Dolt.
+    "latest":      (latest_runs, 5),
     "mail":        (["mail", "inbox", "--json"], 12),
     "escalations": (["escalate", "list", "--json"], 45),
     "trail":       (["trail", "--limit", "40", "--json"], 20),
@@ -322,6 +341,22 @@ def dispatch_bead(body, client):
     return payload, code
 
 
+def run_latest(body, _client):
+    """Start one rig's "latest" — fetch, fast-forward, and whatever that rig declares
+    running means. The one write in this file that does NOT block on the work it starts:
+    a Unity build is twenty minutes, which is past what any POST may hold and well past
+    what a browser will wait, so latest.py spawns a detached runner and this returns as
+    soon as the job is claimed. Everything after that arrives through the `latest` read.
+
+    That is not the read rule bending — the handler still does no slow work. It is the
+    one write whose *result* is too slow to be a response, so the response is that it
+    started, and the panel is where it finishes. See latest.py."""
+    payload, code = latest.start(body, _status(), TOWN, DEMO)
+    if code == 200:
+        mark_due("latest")     # so the first frame of the run is not eight seconds away
+    return payload, code
+
+
 def write_bead(action, body):
     """One bead write, and the one thing a handler has to do around it: fold the answer
     into the panel it came from. edit.py owns the write and every judgement in it — what
@@ -358,10 +393,12 @@ def write_bead(action, body):
 # fields. Note what is still NOT here: no delete and no close. Removing a bead is a
 # different risk class, and closing one is a claim about work this console cannot check.
 #
-# A FIFTH ENTRY, "dispatch", IS ADDED BELOW AND ONLY ON THE LOOPBACK. It is not in this
-# literal because it must be absent rather than refused when the console is reachable
-# from the LAN — off localhost the endpoint 404s exactly like a route nobody ever wrote.
-# See dispatch.py for why a token is not enough in front of it.
+# TWO FURTHER ENTRIES, "dispatch" AND "run-latest", ARE ADDED BELOW AND ONLY ON THE
+# LOOPBACK. They are not in this literal because they must be absent rather than refused
+# when the console is reachable from the LAN — off localhost those endpoints 404 exactly
+# like a route nobody ever wrote. One starts an autonomous agent and the other builds and
+# launches a binary; see dispatch.py and latest.py for why a token is not enough in front
+# of either.
 WRITE_ACTIONS = {
     "mail": send_mail,
     "bead-new": lambda body, _client: write_bead("new", body),
@@ -490,12 +527,17 @@ if __name__ == "__main__":
     if TOKEN is None and not LOCAL and not args.no_auth:
         TOKEN = secrets.token_urlsafe(16)
     if LOCAL:
-        # The one write that starts an agent, and the only thing in this file that is
-        # conditional on where the console is bound. It is added here rather than sitting
-        # in WRITE_ACTIONS behind an `if` inside the handler, so that off localhost there
-        # is nothing to guard: the action does not exist, the POST is a 404, and _page()
-        # tells the front end not to draw the button. Three places, one condition.
+        # The two writes that START something, and the only thing in this file that is
+        # conditional on where the console is bound. They are added here rather than
+        # sitting in WRITE_ACTIONS behind an `if` inside the handler, so that off
+        # localhost there is nothing to guard: the action does not exist and the POST is
+        # a 404. What tells the front end not to draw the control differs, and so does
+        # where it is written down — `_page()` stamps the dispatch answer into the served
+        # HTML so it can be checked with curl, while the `latest` read carries its own,
+        # because that panel has a row per rig and a page-level marker could not say
+        # which. One condition, one place it is decided, two ways of saying it.
         WRITE_ACTIONS["dispatch"] = dispatch_bead
+        WRITE_ACTIONS["run-latest"] = run_latest
 
     if DEMO:
         import demo
@@ -509,6 +551,12 @@ if __name__ == "__main__":
         # the keys in READS. It is seeded the same way, from the same file, off the same
         # beads: every carried bead is a key, whether or not anybody wrote a plan on it.
         backlog.load_prose(demo.prose(fixtures["backlog"]))
+        # The one thing in the fixtures that is not free to be synthetic. Whether this
+        # console may build and launch anything is decided by where it is bound, and a
+        # demo that drew the button while the endpoint was a 404 would be teaching the
+        # wrong thing about the guard. Pressed on a loopback demo it still refuses, out
+        # loud, which is the demo's job — see latest.start().
+        _cache["latest"]["data"]["local"] = LOCAL
     else:
         threading.Thread(target=scheduler, daemon=True).start()
 
@@ -520,6 +568,8 @@ if __name__ == "__main__":
     # Said out loud at startup, because it is the difference between a console that can
     # start an autonomous agent and one that cannot, and nobody should have to infer it
     # from a button being missing.
-    print("  approve-and-dispatch: " + ("ON — bound to the loopback" if LOCAL else
-          f"OFF — bound to {args.bind}, which is not the loopback"))
+    where = ("ON — bound to the loopback" if LOCAL else
+             f"OFF — bound to {args.bind}, which is not the loopback")
+    print(f"  approve-and-dispatch: {where}")
+    print(f"  run-the-latest:       {where}")
     ThreadingHTTPServer((args.bind, args.port), Handler).serve_forever()

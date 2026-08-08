@@ -13,6 +13,13 @@ def _ago(**kw):
     return (datetime.now(timezone.utc) - timedelta(**kw)).isoformat().replace("+00:00", "Z")
 
 
+def _epoch(seconds_ago):
+    """A `latest` run stamps itself with time.time() rather than an ISO string — it is
+    written by a detached runner and read back by a different process, and epoch seconds
+    are the one spelling neither of them can disagree about. See latest.py."""
+    return time.time() - seconds_ago
+
+
 def _agent(name, address, role, session, running=True, state="idle", work=False, mail=0,
            subject=None):
     # first_subject is always present in `gt status --json` — null when there is no
