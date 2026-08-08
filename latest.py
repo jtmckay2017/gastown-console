@@ -33,7 +33,6 @@ ADDING A RIG REQUIRES NO CONSOLE EDIT, and that is the acceptance test rather th
 nicety. Nothing in this file names a rig. A rig with no declaration is not an error and
 not a silence — it draws a row saying so, which is how the convention is discovered.
 
-    ~/gt/<rig>/run-latest.json
     {
       "label":    "Build and play the latest",     // the words on the button
       "note":     "this restarts the console",     // printed above it, optional
@@ -46,10 +45,30 @@ not a silence — it draws a row saying so, which is how the convention is disco
       ]
     }
 
+TWO PLACES IT MAY LIVE, and they are the two answers to "whose fact is this", in order:
+
+    ~/gt/<rig>/run-latest.json            the machine's answer. Not in any repo, wins.
+    ~/gt/<rig>/mayor/rig/run-latest.json  the RIG's own answer, shipped in its repo.
+
+The second is what makes "the rig declares it" true rather than aspirational: a rig can
+carry its own run-latest.json the way it carries its build script, and every checkout of
+that repo on every machine gets it. `mayor/rig` is `gt`'s own convention for where a
+rig's canonical working tree lives — it is not a list of rigs and it is not a guess about
+any particular one, so adding a rig is still a file in that rig and no edit here. The
+first exists because the machine sometimes disagrees: a different checkout, a different
+port, a game built somewhere else. Whichever one answered is named in the panel, because
+a declaration you cannot find is worse than none.
+
 `checkout` is relative to the rig directory and may not climb out of it: the console will
-fast-forward a tree belonging to the rig whose button was pressed and no other. Steps run
-with that checkout as their working directory, as an argv — there is no shell, so there is
-nothing to quote and nothing to inject.
+fast-forward a tree belonging to the rig whose button was pressed and no other. A
+declaration found INSIDE a checkout may leave it out, and then it means "this tree" —
+which is the only thing a file shipped in a repo can sensibly mean. Steps run with the
+checkout as their working directory, as an argv — there is no shell, so there is nothing
+to quote and nothing to inject.
+
+The runner's environment carries `GT_CONSOLE_PORT` and `GT_CONSOLE_BIND`, which is how a
+rig whose "latest" is this very console can restart it on the port it was already on
+rather than on a guess. That is the whole of what the console tells a step about itself.
 
 A JOB, NOT A CALL. A Unity build is twenty minutes. Even a POST may not sit on that: the
 operator would be staring at a spinner with no way to see what it was doing, and a browser
@@ -109,6 +128,10 @@ PATH = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")
 # The declaration, and where a run's two files live. Under `.runtime/`, which every rig
 # already has, because this is state about a machine rather than anything a rig ships.
 DECL = "run-latest.json"
+# Where a rig's declaration may be, nearest-answer-first: the machine's own, then the one
+# the rig ships in its repo. The second is a path `gt` itself establishes for every rig,
+# not a list of rigs — which is what keeps "adding a rig needs no console edit" true.
+DECL_DIRS = (".", os.path.join("mayor", "rig"))
 RUNDIR = os.path.join(".runtime", "run-latest")
 STATE = "state.json"
 LOG = "log.txt"
@@ -216,15 +239,29 @@ def _tail(path):
 # ---------------------------------------------------------------- the declaration
 
 def declaration(town, rig):
-    """(declaration, error) for one rig, validated. A rig with no file is (None, None):
-    not declaring a run is the normal state of a rig nobody has set one up for, and it is
-    drawn as an invitation rather than as a fault."""
-    raw, err = _read_json(os.path.join(_rig_dir(town, rig), DECL))
-    if err or raw is None:
-        return None, err
+    """(declaration, error) for one rig, validated. A rig with no file anywhere is
+    (None, None): not declaring a run is the normal state of a rig nobody has set one up
+    for, and it is drawn as an invitation rather than as a fault.
+
+    Searched nearest-first — see DECL_DIRS. A file that is present but wrong stops the
+    search where it is rather than falling through to the next candidate: silently using
+    a rig's shipped declaration because the machine's own has a typo in it is how you fix
+    a file for twenty minutes and wonder why nothing changed."""
+    where = ""
+    for rel in DECL_DIRS:
+        raw, err = _read_json(os.path.join(_rig_dir(town, rig), rel, DECL))
+        if err:
+            return None, err
+        if raw is not None:
+            where = rel
+            break
+    else:
+        return None, None
     if not isinstance(raw, dict):
         return None, f"{DECL} must be a JSON object"
-    checkout = str(raw.get("checkout") or "").strip()
+    # A declaration that ships inside a checkout may say nothing about which tree it is
+    # for: it is in one, and "this tree" is the only thing it could sensibly mean.
+    checkout = str(raw.get("checkout") or "").strip() or (where if where != "." else "")
     if not checkout:
         return None, f"{DECL} declares no checkout — nothing to bring up to date"
     # Relative and inside the rig, checked lexically. The button belongs to one rig and it
@@ -241,6 +278,10 @@ def declaration(town, rig):
     return {
         "label": str(raw.get("label") or "Run the latest").strip()[:80],
         "note": str(raw.get("note") or "").strip()[:200],
+        # Which of the two files answered, as a path relative to the rig directory. Named
+        # on the panel: two candidates means one of them can be the wrong one, and "the
+        # console is reading a file you are not editing" is not a thing to have to guess.
+        "source": os.path.normpath(os.path.join(where, DECL)),
         "checkout": norm,
         "remote": str(raw.get("remote") or "origin").strip(),
         "branch": str(raw.get("branch") or "").strip(),
@@ -283,6 +324,14 @@ def _steps(raw):
 
 # ---------------------------------------------------------------- the read
 
+def _is_checkout(town, rig, rel):
+    """Whether a declared path is a git working tree. `exists` rather than `isdir`: a
+    linked worktree — which is what half the trees in a Gas Town rig are — carries `.git`
+    as a FILE pointing at the real one, and a check that insisted on a directory would
+    refuse every polecat's tree while claiming it was not a checkout."""
+    return os.path.exists(os.path.join(_rig_dir(town, rig), rel, ".git"))
+
+
 def _view(town, rig):
     """One rig's row: what it declares, and what its last or current run did."""
     decl, err = declaration(town, rig)
@@ -291,7 +340,14 @@ def _view(town, rig):
            "note": (decl or {}).get("note") or "", "declared": decl is not None,
            "error": err or rerr or None, "run": None, "tail": ""}
     if decl:
+        # Checked by the read as well as by start(), so a declaration pointing at a tree
+        # that is not there says so on the panel instead of only when somebody presses
+        # the button and waits for a refusal.
+        if not row["error"] and not _is_checkout(town, rig, decl["checkout"]):
+            row["error"] = (f"{decl['source']} declares {decl['checkout']}, which is not "
+                            "a git checkout — nothing there can be brought up to date")
         row["checkout"] = decl["checkout"]
+        row["source"] = decl["source"]
         row["remote"] = decl["remote"]
         row["branch"] = decl["branch"]
         row["stepNames"] = [s["name"] for s in decl["steps"]]
@@ -374,8 +430,7 @@ def start(body, status, town, demo):
     if decl is None:
         return _no(f"{rig} declares no {DECL} — the console will not guess at how to "
                    f"build or launch a rig it was told nothing about")
-    checkout = os.path.join(_rig_dir(town, rig), decl["checkout"])
-    if not os.path.isdir(os.path.join(checkout, ".git")):
+    if not _is_checkout(town, rig, decl["checkout"]):
         return _no(f"{rig}: {decl['checkout']} is not a git checkout — nothing there can "
                    "be brought up to date")
 

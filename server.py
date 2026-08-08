@@ -521,6 +521,14 @@ if __name__ == "__main__":
     args = ap.parse_args()
 
     TOWN = args.town
+    # The only thing this console tells a run-latest step about itself, and it exists for
+    # exactly one case: the rig whose "latest" IS this console has to restart it on the
+    # port it was already on. Guessing there moves the console out from under the person
+    # who pressed the button, which is the ambiguity gc-7xg asked not to leave. Set in the
+    # environment rather than passed down a call chain because the runner is a detached
+    # process that inherits it, and no function between here and there has any use for it.
+    os.environ["GT_CONSOLE_PORT"] = str(args.port)
+    os.environ["GT_CONSOLE_BIND"] = args.bind
     TOKEN = args.token
     DEMO = args.demo
     LOCAL = args.bind in LOOPBACK

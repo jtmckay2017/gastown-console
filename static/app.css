@@ -900,6 +900,35 @@ main { max-width: 1400px; margin: 0 auto; padding: 18px 16px 28px; }
   border-radius: var(--radius-sm);
 }
 
+/* ---------- run the latest ----------
+   A rig's row is two controls and not one: the summary opens the detail, and the Run
+   button beside it starts the job. They have to be SIBLINGS — a button inside a button
+   is invalid markup and unreachable by keyboard — so `.exp` becomes a two-column grid
+   here rather than the plain block it is everywhere else, and the detail spans both.
+   Below 760px they stack, which puts a full-width Run button under the row it belongs
+   to: on a phone this is the one control on the page somebody presses on purpose. */
+.exp.lat { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.lat-act {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  justify-content: flex-end; padding: 10px 12px 10px 0; max-width: 46%;
+}
+.exp.lat .exp-detail { grid-column: 1 / -1; }
+/* Why a button is missing or unpressable, in words rather than in a tooltip — a hover
+   is not available on the screen this console is read on (gc-uu8). */
+.lat-why { font-size: 12px; text-align: right; overflow-wrap: anywhere; }
+/* What the last press answered. A refusal here is a whole sentence — "already running",
+   "not a fast-forward", "no run-latest.json" — so it wraps and keeps its own measure
+   rather than being clipped into a count's worth of room. It never auto-dismisses. */
+.lat-note { font-size: 12px; text-align: right; max-width: 58%; overflow-wrap: anywhere; }
+.lat-note.is-bad { color: var(--red); }
+@media (max-width: 760px) {
+  .exp.lat { grid-template-columns: minmax(0, 1fr); }
+  .lat-act { max-width: none; padding: 0 12px 12px; justify-content: stretch; }
+  .lat-act .btn { flex: 1; justify-content: center; }
+  .lat-why { text-align: left; }
+  .lat-note { max-width: none; text-align: left; }
+}
+
 /* ---------- approving a plan ----------
    The one control on this page that starts an agent rather than describing one. It is
    marked out by colour AND by sitting last AND by the word "dispatch" on it — never by

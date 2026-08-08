@@ -705,9 +705,67 @@ def fixtures():
         ]),
     ]}
 
+    # The `latest` read — one row per rig, and the demo has to contain all three states
+    # this panel exists to tell apart, because they look nothing alike and only one of
+    # them is the happy path. web_platform is mid-build, which is the state somebody sits
+    # and watches; billing_api's last run failed, with the end of the log carrying the
+    # reason, because reading a build failure without a terminal is half of what this is
+    # for; mobile_app declares nothing at all, which is the state EVERY rig is in until
+    # somebody writes the file, and is drawn as an invitation rather than as a fault.
+    # `local` is overwritten at seed time by where the server is actually bound — see
+    # server.py; nothing else in these fixtures is allowed to know that.
+    latest = {"local": True, "rigs": [
+        {"rig": "billing_api", "declared": True, "label": "Build and run the latest",
+         "note": "", "checkout": "mayor/rig", "source": "run-latest.json",
+         "remote": "origin", "branch": "main",
+         "stepNames": ["build", "launch"], "error": None,
+         "run": {"rig": "billing_api", "state": "failed", "pid": 44121,
+                 "started": _epoch(2400), "finished": _epoch(2280), "step": "build",
+                 "label": "Build and run the latest", "checkout": "mayor/rig",
+                 "branch": "main", "from": "9c1f0aa", "to": "3ad77e1", "pulled": 6,
+                 "commits": ["3ad77e1 Reconcile split-refund rounding",
+                             "8bb0c42 Retire the v1 invoice renderer",
+                             "1f9e5d0 Backfill missing customer tax ids"],
+                 "dirty": [" M .beads/issues.jsonl"],
+                 "steps": [{"name": "build", "state": "failed", "seconds": 117,
+                            "code": 1, "detail": "exited 1"}],
+                 "error": "build failed — exited 1. The log below is the end of what it "
+                          "printed."},
+         "tail": "=== build: ./verify.sh build\n"
+                 "  compiling 412 files…\n"
+                 "  ledger/settle.go:88:12: undefined: RoundHalfEven\n"
+                 "FAIL  build     1 error\n"
+                 "=== build FAILED (exited 1) after 117s"},
+        {"rig": "mobile_app", "declared": False, "label": "Run the latest", "note": "",
+         "error": None, "run": None, "tail": ""},
+        {"rig": "web_platform", "declared": True, "label": "Build and play the latest",
+         "note": "", "checkout": ".", "source": "mayor/rig/run-latest.json",
+         "remote": "origin", "branch": "main",
+         "stepNames": ["build", "launch"], "error": None,
+         "run": {"rig": "web_platform", "state": "running", "pid": 44907,
+                 "started": _epoch(96), "finished": None, "step": "build",
+                 "label": "Build and play the latest", "checkout": "mayor/rig",
+                 "branch": "main", "from": "5e2c118", "to": "b704f93", "pulled": 4,
+                 "commits": ["b704f93 Rotate the session cookie on privilege change",
+                             "77a1d3e Land the primary and quiet tokens in the theme file",
+                             "0cc9b21 Consolidate the button variants",
+                             "aa4f107 Cache the pricing table per connection"],
+                 "dirty": [], "steps": [{"name": "build", "state": "running"}],
+                 "error": None},
+         "tail": "=== web_platform: Build and play the latest\n"
+                 "$ git merge --ff-only origin/main\n"
+                 "Updating 5e2c118..b704f93\n"
+                 "Fast-forward\n"
+                 "\n=== build: ./verify.sh build\n"
+                 "  compiling 412 files…"},
+    ]}
+
     return {
         "status": status,
         "rigs": rigs,
+        # One row per rig: what "the latest, running" means there, and what the current
+        # or last run of it did. See latest.py.
+        "latest": latest,
         "ready": ready,
         "dogs": dogs,
         "models": models,

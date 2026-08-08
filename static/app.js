@@ -119,6 +119,11 @@ const state = {
   // scroll inside their own boxes, so they are only rewritten when they change — see
   // renderMap.
   mapHtml: "",
+  // What the last press of a "Run the latest" button said. It is the write's answer and
+  // not the run's — the run itself is a detached job whose progress arrives in the
+  // `latest` panel — so it says "started" or it says why nothing started, and it stays
+  // put until the next press rather than being auto-dismissed (gc-7xg).
+  latestNote: "", latestBad: false,
   // The tmux session whose terminal is open in the watch view, and the last `watch`
   // panel fetched for it. One at a time: watching is an act of attention, and two
   // live terminals on one screen is two things nobody is reading. See watchView().
@@ -289,6 +294,7 @@ function render() {
   const status = dataOf("status", {}) || {};
   renderTop(status);
   renderKpis(status);
+  renderLatest();
   renderRigs(status);
   renderEscalations();
   renderPriority();
@@ -518,6 +524,199 @@ function renderRigs(s) {
     : empty("No rigs registered")));
 }
 expander("#rigs", () => renderRigs(dataOf("status", {}) || {}));
+
+/* ---------------- run the latest ----------------
+   One button per rig: bring that rig's checkout up to date and run whatever the rig
+   declares "the latest" means. The problem it solves is not a missing feature, it is a
+   missing FACT — agents merge to origin all day, a checkout does not move on its own, and
+   a build of a ten-commits-behind tree looks exactly like a current one right up until
+   the bugs filed against it turn out to be already fixed (gc-7xg).
+
+   Nothing in here names a rig or knows what any of them build. Every row is drawn from
+   what the `latest` read found in that rig's own run-latest.json, so a third rig is a
+   file in a directory and not a change to this file. A rig that declares nothing gets a
+   row saying so, which is how anybody finds out the convention exists.
+
+   The control is ABSENT, not disabled, unless the server says this console is bound to
+   this machine only — the same posture as approve-and-dispatch, because this one builds
+   and launches a binary. That answer rides in the read rather than in a second <meta>
+   marker; see server.py `latest_runs()` and latest.py. */
+const LAT_WORDS = {
+  running: ["warn", "running"], ok: ["ok", "ready"], failed: ["bad", "failed"],
+  interrupted: ["bad", "interrupted"],
+};
+
+/** A span of seconds, spelled the way somebody watching a build wants to read it. */
+function dur(s) {
+  const n = Math.max(0, Math.round(Number(s) || 0));
+  if (n < 60) return `${n}s`;
+  if (n < 3600) return `${Math.floor(n / 60)}m ${String(n % 60).padStart(2, "0")}s`;
+  return `${Math.floor(n / 3600)}h ${String(Math.floor((n % 3600) / 60)).padStart(2, "0")}m`;
+}
+const latSecs = (run) => (run.finished || Date.now() / 1000) - (run.started || 0);
+
+/** The one line under the rig's name: where this run got to, in words. Every state this
+    panel exists to tell apart says something different here, because "failed" and "still
+    building" and "nobody has ever pressed this" are three situations and one of them is
+    fine. */
+function latLine(row) {
+  const run = row.run;
+  if (!row.declared) {
+    return `no run-latest.json in this rig — nothing is declared, so there is nothing `
+      + `to run. Open the row to see what one looks like.`;
+  }
+  const steps = (row.stepNames || []).join(" → ");
+  const how = `fetch → fast-forward${steps ? ` → ${steps}` : ""}`;
+  if (!run) return `never run here · ${how}`;
+  const pulled = run.pulled ? `${run.pulled} commit${run.pulled === 1 ? "" : "s"} pulled`
+    : "already up to date";
+  if (run.state === "running") {
+    return `${run.step || "starting"} · ${dur(latSecs(run))} so far · ${pulled}`;
+  }
+  const ended = run.finished ? ago(run.finished) : "";
+  if (run.state === "ok") {
+    return `${pulled} · took ${dur(latSecs(run))}${ended ? ` · finished ${ended}` : ""}`;
+  }
+  return `${run.error || "it failed"}${ended ? ` · ${ended}` : ""}`;
+}
+
+/** What a run actually did, under the fold: the git half, then every declared step with
+    its own verdict, then the end of the log — which is where a build failure is read,
+    since the alternative is a terminal and the whole point is not needing one. */
+function latDetail(row) {
+  const run = row.run || {};
+  const stepped = (run.steps || []).map((s) => `${s.name}: ${s.state}`
+    + (s.seconds != null ? ` (${dur(s.seconds)})` : "")
+    + (s.detail ? ` — ${s.detail}` : "")).join("\n");
+  const grid = detailGrid(row.declared ? [
+    // Which of the two candidate files answered. Two places a declaration may live means
+    // one of them can be the one you are not editing, and that is not a thing to guess.
+    ["Declared in", `~/gt/${row.rig}/${row.source || "run-latest.json"}`, "mono"],
+    ["Checkout", row.checkout, "mono"],
+    ["Branch", row.branch || (run.branch || "the checkout's own"), "mono"],
+    ["Remote", row.remote, "mono"],
+    ["Declared steps", (row.stepNames || []).join(" → ") || "none — fetch and fast-forward only", "wrap"],
+    ["Started", run.started ? when(run.started) : "", ""],
+    ["Finished", run.finished ? when(run.finished) : (run.state === "running" ? "still going" : ""), ""],
+    ["Took", run.started ? dur(latSecs(run)) : "", ""],
+    ["Moved", run.from && run.to && run.from !== run.to ? `${run.from} → ${run.to}` : (run.from ? `${run.from} (unchanged)` : ""), "mono"],
+    ["Uncommitted files", (run.dirty || []).length ? String(run.dirty.length) : "", ""],
+  ] : [["Rig directory", `~/gt/${row.rig}`, "mono"]]);
+  const hint = row.declared ? "" : prose("What run-latest.json looks like",
+    `{\n  "label": "Build and play the latest",\n  "checkout": "mayor/rig",\n`
+    + `  "steps": [\n    {"name": "build",  "run": ["./verify.sh", "build"]},\n`
+    + `    {"name": "launch", "run": ["open", "Builds/macOS/Game.app"]}\n  ]\n}\n\n`
+    + `Put it at ~/gt/${row.rig}/run-latest.json — or ship it in the rig's own repo at `
+    + `mayor/rig/run-latest.json, where it can leave "checkout" out and mean that tree. `
+    + `The console fetches, refuses anything that is not a fast-forward, and then runs `
+    + `these steps in the checkout — it never stashes, forces or resets, so a tree it `
+    + `cannot move forward is left exactly as it was and says why.`);
+  return grid + hint
+    + prose("Commits pulled", (run.commits || []).join("\n"))
+    + prose("Steps", stepped)
+    + prose("Uncommitted in that checkout", (run.dirty || []).join("\n"))
+    + prose("Why it stopped", run.state && run.state !== "ok" && run.state !== "running" ? run.error || "" : "")
+    + prose("End of the log", row.tail);
+}
+
+function latRow(row, local) {
+  const run = row.run || null;
+  const busy = run && run.state === "running";
+  const [badge, word] = LAT_WORDS[run && run.state] || ["", row.declared ? "idle" : "none"];
+  const dot = busy ? "warn" : run && run.state === "ok" ? "on"
+    : run && run.state ? "off" : "done";
+  const open = isOpen("latest", row.rig);
+  // Why the button is not there, or not pressable, is always in TEXT beside it. A control
+  // that greys out and explains itself in a tooltip explains itself to a mouse and to
+  // nobody else, and this console is read on a phone (gc-uu8).
+  let act = "";
+  if (!local) {
+    act = `<span class="muted lat-why">This console is not bound to this machine only,
+      so it cannot build or launch anything.</span>`;
+  } else if (!row.declared) {
+    act = `<span class="muted lat-why">Nothing declared for this rig.</span>`;
+  } else {
+    act = `<button type="button" class="btn small go" data-run="${esc(row.rig)}"
+        ${busy ? "disabled" : ""}>${esc(row.label)}</button>`
+      + (busy ? `<span class="muted lat-why">Already running — one at a time.</span>`
+        : row.note ? `<span class="muted lat-why">${esc(row.note)}</span>` : "");
+  }
+  return `
+    <div class="exp lat">
+      <button type="button" class="row exp-row" data-open="${esc(openKey("latest", row.rig))}"
+              aria-expanded="${open}" aria-controls="${esc(openId("latest", row.rig))}">
+        <i class="dot ${dot}"></i>
+        <span class="row-main">
+          <span class="title wrap">${esc(row.rig)}
+            <span class="muted">${esc(row.declared ? row.label : "")}</span></span>
+          <span class="sub"><span class="wrap">${esc(latLine(row))}</span></span>
+        </span>
+        <span class="row-side"><span class="badge ${badge}">${esc(word)}</span>${CHEV}</span>
+      </button>
+      <div class="lat-act">${act}</div>
+      ${open ? `<div class="exp-detail" id="${esc(openId("latest", row.rig))}">${latDetail(row)}</div>` : ""}
+    </div>`;
+}
+
+/** Its own painter rather than paint(), for one reason: this panel has a second kind of
+    focusable control in it — the Run button — and paint() restores focus by [data-open]
+    alone. A finger on Run when the 8s refresh lands would otherwise be dropped onto
+    <body>, which on this panel means dropped in the middle of starting a build. */
+function paintLatest(html) {
+  const el = $("#latest");
+  const a = document.activeElement || {};
+  const key = a.dataset?.open ? ["data-open", a.dataset.open]
+    : a.dataset?.run ? ["data-run", a.dataset.run] : null;
+  const top = el.scrollTop;
+  el.innerHTML = html;
+  el.scrollTop = top;
+  if (key) $$(`#latest [${key[0]}]`).find((x) => x.getAttribute(key[0]) === key[1])?.focus();
+}
+
+function renderLatest() {
+  if (loadingOf("latest")) return void ($("#latest").innerHTML = SKEL);
+  const d = dataOf("latest", {}) || {};
+  const rows = d.rigs || [];
+  $("#latest-note").textContent = state.latestNote
+    || (d.local === false ? "not available — this console is not bound to this machine only" : "");
+  $("#latest-note").className = state.latestNote && state.latestBad ? "lat-note is-bad" : "lat-note muted";
+  paintLatest(errNote("latest") + (rows.length
+    ? rows.map((r) => latRow(r, d.local !== false)).join("")
+    : empty("No rigs to run anything for")));
+}
+expander("#latest", () => renderLatest());
+
+/* The one press. It starts a job and returns — the build itself is a detached process on
+   the other side of the POST (latest.py), so what comes back says it STARTED, and
+   everything after that arrives through the `latest` read like any other panel.
+   The extra polls are the same trick #refresh uses: `mark_due` only makes a panel
+   eligible, so the first frame of the run lands a beat later rather than in this
+   response. */
+$("#latest").addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("[data-run]");
+  if (!btn || btn.disabled) return;
+  const rig = btn.dataset.run;
+  btn.disabled = true;
+  state.latestNote = `starting ${rig}…`;
+  state.latestBad = false;
+  $("#latest-note").textContent = state.latestNote;
+  try {
+    const r = await fetch("/api/run-latest", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rig }) });
+    // A 404 here is the loopback guard rather than a bug: off this machine the action is
+    // not in the server's allowlist at all, so the route does not exist.
+    const j = r.status === 404 ? { ok: false, error: "this console does not run builds" }
+      : await r.json();
+    state.latestNote = j.ok ? j.detail || `${rig} started.` : j.error || `HTTP ${r.status}`;
+    state.latestBad = !j.ok;
+  } catch (e) {
+    state.latestNote = `could not start ${rig} — ${e.message}`;
+    state.latestBad = true;
+  }
+  load(true);
+  setTimeout(() => load(false), 2200);
+  setTimeout(() => load(false), 6000);
+});
 
 function renderEscalations() {
   if (loadingOf("escalations")) return void ($("#escalations").innerHTML = SKEL);

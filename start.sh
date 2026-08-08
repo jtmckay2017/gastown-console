@@ -5,7 +5,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-PORT=${PORT:-8099}
+# GT_CONSOLE_PORT is set by a running console into its own environment, and a run-latest
+# runner inherits it — so "restart the console" restarts it on the port it was actually
+# on rather than moving it to the default under whoever pressed the button. See latest.py.
+PORT=${PORT:-${GT_CONSOLE_PORT:-8099}}
 ARGS=(--port "$PORT")
 [[ "${1:-}" == "--lan" ]] && ARGS+=(--bind 0.0.0.0)
 
