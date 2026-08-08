@@ -127,9 +127,12 @@ const state = {
   // `planLanded` is when the backlog read behind the open plan last landed, which is
   // how this tab notices an agent has revised the plan under the reader; `planChange`
   // is what it says about that. See renderPlans().
+  // `planRaw` is the source toggle, and it is a property of the READER rather than of
+  // the plan: somebody checking the renderer against the text is checking more than one
+  // bead, so it survives picking a different plan and is only ever changed by a press.
   plansq: "", plansRig: "all", plansStatus: "active",
   plan: null, planData: null, planLanded: null, planChange: null,
-  planNote: "", planBad: false, planAt: "",
+  planNote: "", planBad: false, planAt: "", planRaw: false,
   // The map's last markup. The pictures are the biggest subtree on the page and they
   // scroll inside their own boxes, so they are only rewritten when they change — see
   // renderMap.
@@ -3372,14 +3375,17 @@ $("#view-board").addEventListener("click", (ev) => {
    bead the backlog read marked as carrying one (`b.plan` — a design or acceptance
    criteria), newest first, which is the same bit the board draws on a card.
 
-   IT IS RENDERED, NOT DUMPED. Agent-authored plans are structured prose: caps headings,
-   numbered states with hanging indents, sub-bullets, occasional monospace fragments.
-   Every other prose surface on this page is `.prose-box`, which pre-wraps and is
+   IT IS RENDERED, NOT DUMPED. Agent-authored plans are structured documents: markdown
+   headings, tables, nested lists and fenced code, alongside the caps headings and
+   hanging-indent numbered states this town's agents wrote before markdown was on the
+   table. Every other prose surface on this page is `.prose-box`, which pre-wraps and is
    correct there — those are excerpts. Here the structure IS the thing being read, so
-   there is a small renderer below (planBlocks/planHtml). It is hand-rolled and it stays
-   hand-rolled: a markdown dependency would break the project's first constraint, and
-   putting the renderer on the server would make a second place that generates markup,
-   which graph.py's header is explicit about not wanting company in.
+   there is a renderer below (planBlocks/planNodes), it is hand-rolled, and it builds
+   DOM nodes rather than markup because a plan is text an AGENT wrote into a page that
+   can dispatch work. Read its header before touching a line of it — the parser is the
+   small half and the reason it emits nodes is the whole of gc-cmk. The source is one
+   press away at all times (`data-plan-raw`), because a rendered plan that looks wrong
+   is a plan somebody needs to read unrendered, without going to a terminal for it.
 
    YOU REACT TO IT WITHOUT LEAVING IT. Feedback to an agent, the operator's own edit, and
    — since gc-d6t — the approval that puts an agent on it all open UNDER the plan rather
@@ -3431,30 +3437,299 @@ function backlogLanded() {
 }
 
 /* ---- the renderer ----
-   Line-based and deliberately small. It knows five things — headings, paragraphs,
-   lists, preformatted blocks and inline monospace — because those are what agents
-   actually write into a `design` field, and every rule below is answering a real line
-   from a real plan (gc-lzc) rather than a specification.
+   Markdown, to the extent an engineering document needs it — headings, paragraphs,
+   emphasis, inline code, fenced blocks that keep their language, nested lists, tables,
+   blockquotes, rules and links — plus the four conventions this town's agents were
+   already writing before markdown was on the table. It is hand-rolled and it stays
+   hand-rolled: a markdown dependency breaks the project's first constraint, and putting
+   the renderer on the server would make a second place that generates markup, which
+   graph.py's header is explicit about not wanting company in. Vendoring one was the
+   other option on gc-cmk and it lost on the second point below, not the first: the
+   sanitising has to be ours either way, and a library's parser plus our own emitter is
+   the same amount of code we own with a supply chain attached.
+
+   THE SECURITY POINT IS THE WHOLE BEAD. Plans are written by AGENTS, and this page can
+   start one: `bead-edit` and `mail` from anywhere, `dispatch` on the loopback. Rendering
+   agent-authored text here is an injection path into a tool that dispatches work, and an
+   agent does not have to be hostile to produce markup — a bead quoting a stack trace, a
+   plan citing an HTML snippet, a summary of somebody's web page. All of those carry
+   angle brackets in the ordinary course of the job. So this renderer never produces a
+   string of markup at all, and four rules hold it to that:
+
+   1. PARSE TO A STRUCTURE, THEN BUILD NODES. planBlocks() returns data; planNodes()
+      turns it into elements with createElement and text with createTextNode. Nothing
+      here is assigned to innerHTML, so there is no context in which a `<` from a plan
+      could be parsed as a tag. That is a stronger property than escaping correctly,
+      because it does not depend on somebody getting esc() right in a branch added next
+      year — it is the difference between the page's one innerHTML exception (graph.py,
+      which had to take on the obligation itself) and not needing an exception.
+   2. ALLOWLIST WHAT IS EMITTED. PL_TAGS and PL_ATTRS are the complete set of elements
+      and attributes this renderer can create; pel() throws on anything else. The list
+      IS the specification, so growing it is a deliberate act with a diff attached.
+   3. NO RAW HTML PASSTHROUGH, however convenient. Markdown's inline-HTML rule is not
+      implemented and must not be: `<b>` in a plan is three characters and a letter. If
+      a plan needs something markdown lacks, we extend the allowlist on purpose.
+   4. HREF IS http, https OR mailto AND NOTHING ELSE — planHref(). A link that fails
+      that test is drawn as the source text the author typed, so a plan that tries to
+      link to `javascript:` LOOKS like one rather than reading as prose with a quietly
+      dead link in it.
+
+   FOUR CONVENTIONS ARE THE TOWN'S RATHER THAN MARKDOWN'S, and every one of them answers
+   a real line from a real plan (gc-lzc) rather than a specification:
 
    IT REFLOWS. Plans arrive hard-wrapped at whatever width the agent's terminal was, and
    preserving those breaks means the measure is set by a tmux pane rather than by the
    reader's screen — which is `.prose-box`'s behaviour and is exactly what "it is
    impossible to view this" was about. So continuation lines are joined into their
-   paragraph and the browser wraps them to the column. The two things that must NOT be
-   reflowed are protected: a fenced block, and a run of box-drawing characters, both of
-   which come through verbatim in a `<pre>` that scrolls on its own.
+   paragraph and the browser wraps them to the column. The three things that must NOT be
+   reflowed are protected: a fenced block, a run of box-drawing characters, and a table,
+   all of which come through verbatim or in a box that scrolls on its own.
+
+   A CAPS LINE IS A HEADING. Agents here write section heads in capitals far more often
+   than they write `##`, and both have to work — an existing plan does not get worse the
+   day markdown arrives.
 
    EVERY MARKER IS THE AUTHOR'S. An ordered list draws the number that was typed rather
    than one the browser counted, because a plan says things like "states 7-8" about
    itself and a renumbered list would make that sentence wrong.
 
-   ESCAPING: every piece of text goes through esc() BEFORE any markup is added, and the
-   only inline rule runs on the escaped string. Backticks survive esc(), angle brackets
-   do not — which is the property the whole thing rests on. */
-const PL_FENCE = /^\s*```/;
+   A NAME, A GAP AND A KIND is a numbered state — see the `lead` block below. */
+
+/* The complete set of elements and attributes the renderer may create. Anything not on
+   these two lists is a bug rather than a fallback, and pel() says so loudly the first
+   time it is asked — which in this project means the first run of `--demo`. */
+const PL_TAGS = new Set(["section", "h3", "h4", "h5", "h6", "p", "span", "div", "ul",
+  "ol", "li", "pre", "code", "blockquote", "hr", "table", "thead", "tbody", "tr", "th",
+  "td", "a", "strong", "em"]);
+const PL_ATTRS = new Set(["class", "tabindex", "role", "scope", "aria-label",
+  "aria-hidden", "href", "target", "rel", "data-lang"]);
+
+/** One element, allowlisted. Children are Nodes or strings, and a string becomes a TEXT
+    node — which is the whole point of the file: there is no path from a plan's text to
+    markup, in any branch, including the ones nobody has written yet. */
+function pel(tag, attrs, kids) {
+  if (!PL_TAGS.has(tag)) throw new Error(`plan renderer: <${tag}> is not allowlisted`);
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (!PL_ATTRS.has(k)) throw new Error(`plan renderer: @${k} is not allowlisted`);
+    node.setAttribute(k, String(v));
+  }
+  for (const kid of kids || []) if (kid != null) node.append(kid);
+  return node;
+}
+
+/** Markup this console wrote itself, as nodes. It is here so the four "there is nothing
+    to draw" boxes can be the same ones the rest of the page uses — every string that
+    reaches it is a constant in this file, and anything from a bead goes through pel()
+    and a text node instead. A `<template>` rather than a `<div>` so the element arrives
+    without a wrapper around it. */
+function planStatic(html) {
+  const t = document.createElement("template");
+  t.innerHTML = html;
+  return t.content;
+}
+
+/** http, https and mailto. Nothing else, and nothing clever: everything at or below
+    U+0020 (plus DEL) is stripped BEFORE the test, so `java\tscript:` and a newline in
+    the middle of a scheme fail the same way the plain spelling does. Entities are not a
+    concern here for the reason the whole file exists — this text is never parsed as
+    HTML, so `&#106;avascript:` is literally those characters and matches nothing. */
+function planHref(raw) {
+  const url = String(raw || "").replace(/[\u0000-\u0020\u007F]/g, "");
+  return /^(?:https?:|mailto:).+/i.test(url) ? url : null;
+}
+
+/* ---- inline ----
+   A left-to-right scan rather than one large regex, because the rules interact: a code
+   span suspends every other rule inside it, a backslash suspends the next character,
+   and emphasis nests. Each matcher returns the node's ingredients and the index to
+   carry on from; anything that does not match is literal text, which is the safe
+   default at every step and the reason a half-written construct degrades to what the
+   author typed instead of eating the rest of the paragraph.
+
+   `_` is deliberately fussier than `*`: `max_retry_count` is ordinary prose in an
+   engineering plan, so underscore emphasis only opens and closes at a word boundary.
+   Asterisks have no such problem and take the loose rule. */
+const PL_ESCAPABLE = "\\`*_{}[]()#+-.!|>~";
+const PL_WORD = /[A-Za-z0-9_]/;
+/* A URL written on its own, in either of the two spellings a plan uses: in angle
+   brackets, or bare in the middle of a sentence. Both end up in planHref() like every
+   other link, so there is one allowlist and not three. */
+const PL_AUTO = /^<([A-Za-z][A-Za-z0-9+.-]*:[^\s<>]+)>/;
+const PL_BARE = /^https?:\/\/[^\s<>`]+/i;
+
+/** A code span: a run of n backticks closed by a run of exactly n. The longer-run rule
+    is what lets a span carry a backtick — ``a ` b`` — and one leading and trailing
+    space is dropped as a pair, which is how ``` ` ``` is written at all. */
+function plCode(text, i) {
+  let n = 0;
+  while (text[i + n] === "`") n++;
+  for (let j = i + n; j < text.length; j++) {
+    if (text[j] !== "`") continue;
+    let k = j;
+    while (text[k] === "`") k++;
+    if (k - j === n) {
+      const body = text.slice(i + n, j);
+      return body ? { end: k, text: body.replace(/^ (.*[^ ]) $/, "$1") } : null;
+    }
+    j = k - 1;
+  }
+  return null;
+}
+
+/** `[label](url "title")`. Brackets nest, parentheses nest one deep (a Wikipedia URL
+    has a pair in it), a backslash escapes either, and the title is read and discarded.
+    `href` comes back null when planHref() refuses the scheme — the caller draws the
+    author's own source in that case rather than a link that goes nowhere. */
+function plLink(text, i) {
+  let depth = 0;
+  let j = i;
+  for (; j < text.length; j++) {
+    const c = text[j];
+    if (c === "\\") { j++; continue; }
+    if (c === "`") { const code = plCode(text, j); if (code) { j = code.end - 1; continue; } }
+    if (c === "[") depth++;
+    else if (c === "]" && !--depth) break;
+  }
+  if (j >= text.length || text[j + 1] !== "(") return null;
+  let par = 1;
+  let raw = "";
+  let k = j + 2;
+  for (; k < text.length; k++) {
+    const c = text[k];
+    if (c === "\\" && text[k + 1]) { raw += text[++k]; continue; }
+    if (c === "(") par++;
+    else if (c === ")" && !--par) break;
+    raw += c;
+  }
+  if (par) return null;
+  const target = raw.trim().split(/\s/)[0] || "";
+  return { end: k + 1,
+    label: text.slice(i + 1, j),
+    href: planHref(target.replace(/^<(.*)>$/, "$1")) };
+}
+
+/** `*em*`, `**strong**`, and `***both***` — the opener takes at most two delimiters and
+    the closer is measured from the END of its run, which is what makes the three-star
+    spelling nest instead of stranding a stray asterisk. A delimiter run that is not
+    closed, or that wraps nothing, is not emphasis and comes back null. */
+function plEmph(text, i) {
+  const ch = text[i];
+  let run = 0;
+  while (text[i + run] === ch) run++;
+  const n = Math.min(run, 2);
+  if (ch === "_" && PL_WORD.test(text[i - 1] || "")) return null;
+  if (!text[i + n] || /\s/.test(text[i + n])) return null;
+  for (let j = i + n; j < text.length; j++) {
+    const c = text[j];
+    if (c === "\\") { j++; continue; }
+    if (c === "`") { const code = plCode(text, j); if (code) { j = code.end - 1; continue; } }
+    if (c !== ch) continue;
+    let k = j;
+    while (text[k] === ch) k++;
+    const body = k - n > i + n ? text.slice(i + n, k - n) : "";
+    if (k - j < n || !body || /\s$/.test(body)
+        || (ch === "_" && PL_WORD.test(text[k] || ""))) { j = k - 1; continue; }
+    return { end: k, body, strong: n === 2 };
+  }
+  return null;
+}
+
+/** A URL standing on its own. The trailing-punctuation trim is what keeps the full stop
+    at the end of a sentence out of the href, and a closing bracket only leaves the URL
+    when there is no opening one inside it — a wiki link ends in a parenthesis on
+    purpose. Returns null when planHref() refuses the scheme, and the caller then leaves
+    the author's characters exactly where they were. */
+function plAuto(text, i) {
+  const angled = PL_AUTO.exec(text.slice(i));
+  if (angled) {
+    const href = planHref(angled[1]);
+    return href ? { end: i + angled[0].length, url: angled[1], href } : null;
+  }
+  if (PL_WORD.test(text[i - 1] || "")) return null;
+  const bare = PL_BARE.exec(text.slice(i));
+  if (!bare) return null;
+  let url = bare[0].replace(/[.,;:!?'"]+$/, "");
+  while (url.endsWith(")") && !url.includes("(")) url = url.slice(0, -1);
+  const href = planHref(url);
+  return href ? { end: i + url.length, url, href } : null;
+}
+
+/** One line of prose, as nodes. `noLink` is set while rendering a link's own label — an
+    `<a>` inside an `<a>` is not markup the browser would have built from a string, and
+    building it by hand is the one way this file could produce something a parser would
+    have refused. Emphasis carries the flag down with it. */
+function planInline(text, noLink) {
+  const src = String(text || "");
+  const out = [];
+  let buf = "";
+  const flush = () => { if (buf) { out.push(document.createTextNode(buf)); buf = ""; } };
+  for (let i = 0; i < src.length;) {
+    const c = src[i];
+    if (c === "\\" && PL_ESCAPABLE.includes(src[i + 1] || "")) {
+      buf += src[i + 1];
+      i += 2;
+      continue;
+    }
+    if (c === "`") {
+      const m = plCode(src, i);
+      if (m) { flush(); out.push(pel("code", { class: "mono pl-icode" }, [m.text])); i = m.end; continue; }
+    }
+    if (c === "[" && !noLink) {
+      const m = plLink(src, i);
+      if (m) {
+        flush();
+        // A refused scheme keeps the author's own characters, brackets and all. Dropping
+        // to the label alone would read as ordinary prose and hide the refusal, which is
+        // the one thing this branch exists to make visible (gc-cmk).
+        out.push(m.href
+          ? pel("a", { class: "pl-link", href: m.href, target: "_blank",
+            rel: "noopener noreferrer" }, planInline(m.label, true))
+          : document.createTextNode(src.slice(i, m.end)));
+        i = m.end;
+        continue;
+      }
+    }
+    if (c === "*" || c === "_") {
+      const m = plEmph(src, i);
+      if (m) {
+        flush();
+        out.push(pel(m.strong ? "strong" : "em", { class: m.strong ? "pl-strong" : "pl-em" },
+          planInline(m.body, noLink)));
+        i = m.end;
+        continue;
+      }
+    }
+    if ((c === "<" || c === "h" || c === "H") && !noLink) {
+      const m = plAuto(src, i);
+      if (m) {
+        flush();
+        out.push(pel("a", { class: "pl-link", href: m.href, target: "_blank",
+          rel: "noopener noreferrer" }, [m.url]));
+        i = m.end;
+        continue;
+      }
+    }
+    buf += c;
+    i++;
+  }
+  flush();
+  return out;
+}
+
+/* ---- blocks ---- */
+const PL_FENCE = /^\s*(`{3,}|~{3,})[ \t]*([^\s`~]*)/;
 const PL_ATX = /^(#{1,6})\s+(.*)$/;
 const PL_ORDER = /^(\(?\d{1,3}[.)])\s+(.*)$/;
 const PL_BULLET = /^([-*•·+])\s+(.*)$/;
+/* Three or more of ONE mark, alone on the line — the backreference matters, or `-*-` is
+   a horizontal rule. Checked before the list rules, because `- - -` is a rule and `- x`
+   is a bullet and they start with the same two characters. */
+const PL_RULE = /^([-*_])[ \t]*(?:\1[ \t]*){2,}$/;
+/* The row under a table's head. It has to have a pipe in it: a lone `---` is the rule
+   above, and a one-column table nobody wrote a pipe in is not worth the ambiguity. */
+const PL_TDELIM = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
 /* Box drawing and block elements only — U+2500..U+259F. Emphatically NOT the em dash at
    U+2014, which agent prose is full of and which sits nowhere near this range. */
 const PL_ART = /[\u2500-\u259F]/g;
@@ -3463,7 +3738,11 @@ const PL_ART = /[\u2500-\u259F]/g;
    THAT WILL HURT YOU. Card issuance" is a real line and is not a heading. */
 const PL_CAPS = (t) => t.length <= 78 && /[A-Z]{2}/.test(t) && t === t.toUpperCase()
   && !/[.!?]$/.test(t);
-const planInline = (t) => t.replace(/`([^`\n]+)`/g, '<code class="mono">$1</code>');
+/** The info string on a fence. Kept because the language is worth showing a reader and
+    because gc-8v0 has to find its own blocks by it afterwards — and narrow on purpose,
+    since it is written into an attribute: letters, digits and a little punctuation, or
+    nothing at all. */
+const planLang = (info) => (/^[A-Za-z0-9][\w+#.-]{0,23}$/.test(info || "") ? info : "");
 
 /** A verbatim run, with the indent it was carrying stripped — a diagram indented under
     a list item is still a diagram, not a diagram plus five spaces of margin. */
@@ -3473,6 +3752,24 @@ function planDedent(rows) {
   const width = Math.min(...live.map((r) => r.length - r.trimStart().length));
   return rows.map((r) => r.slice(width)).join("\n").replace(/\s+$/, "");
 }
+
+/** One table row, split on unescaped pipes, with the outer pair dropped. The `\|` a cell
+    needs to contain a pipe is resolved HERE rather than in the inline scanner, because
+    the split has to happen before anything else looks at the text. */
+function plCells(row) {
+  const src = row.trim().replace(/^\|/, "").replace(/([^\\])\|$/, "$1");
+  const out = [];
+  let cur = "";
+  for (let i = 0; i < src.length; i++) {
+    if (src[i] === "\\" && src[i + 1] === "|") { cur += "|"; i++; continue; }
+    if (src[i] === "|") { out.push(cur.trim()); cur = ""; continue; }
+    cur += src[i];
+  }
+  out.push(cur.trim());
+  return out;
+}
+const plAlign = (c) => (c.startsWith(":") && c.endsWith(":") ? "c"
+  : c.endsWith(":") ? "r" : c.startsWith(":") ? "l" : "");
 
 /** One prose field, as a tree of blocks. Lists nest by indentation, with a ±2 tolerance
     because " 10." sits one column left of "  9." whenever the numbers are right-aligned
@@ -3489,6 +3786,9 @@ function planBlocks(text) {
   const closeTo = (indent) => {
     while (frames.length && frames[frames.length - 1].indent > indent) frames.pop();
   };
+  /* Anything that is neither a list item nor prose: it lands inside whatever list is
+     open at its indent, and it ends the paragraph that was taking continuations. */
+  const block = (indent, node) => { closeTo(indent); para = null; into().push(node); };
 
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i].replace(/\s+$/, "");
@@ -3496,19 +3796,21 @@ function planBlocks(text) {
     const indent = raw.length - raw.trimStart().length;
     const body = raw.trim();
 
-    if (PL_FENCE.test(raw)) {
+    const fence = raw.match(PL_FENCE);
+    if (fence) {
+      const shut = new RegExp(`^\\s*\\${fence[1][0]}{${fence[1].length},}\\s*$`);
       const buf = [];
-      for (i++; i < lines.length && !PL_FENCE.test(lines[i]); i++) buf.push(lines[i]);
-      closeTo(indent);
-      para = null;
-      into().push({ t: "pre", text: planDedent(buf) });
+      for (i++; i < lines.length && !shut.test(lines[i]); i++) buf.push(lines[i]);
+      block(indent, { t: "pre", text: planDedent(buf), lang: planLang(fence[2]) });
       continue;
     }
+    if (PL_RULE.test(body)) { block(indent, { t: "hr" }); continue; }
     const atx = body.match(PL_ATX);
     if (atx) {
       frames.length = 0;
       para = null;
-      roots.push({ t: "h", level: Math.min(atx[1].length, 3), text: atx[2] });
+      roots.push({ t: "h", level: Math.min(atx[1].length, 3),
+        text: atx[2].replace(/\s+#+$/, "") });
       continue;
     }
     // Three box characters, not one: a stray glyph in a sentence must not turn the rest
@@ -3516,9 +3818,34 @@ function planBlocks(text) {
     if ((raw.match(PL_ART) || []).length >= 3) {
       const buf = [raw];
       while (i + 1 < lines.length && lines[i + 1].trim()) buf.push(lines[++i]);
-      closeTo(indent);
-      para = null;
-      into().push({ t: "pre", text: planDedent(buf) });
+      block(indent, { t: "pre", text: planDedent(buf) });
+      continue;
+    }
+    // A table is its head, the row of dashes under it, and every piped line after. The
+    // dashes are what make it a table — a paragraph with a pipe in it is a paragraph.
+    const delim = body.includes("|") && lines[i + 1] && lines[i + 1].includes("|")
+      && PL_TDELIM.test(lines[i + 1].trim()) ? plCells(lines[i + 1].trim()) : null;
+    if (delim && delim.length === plCells(body).length) {
+      const head = plCells(body);
+      const align = head.map((_, c) => plAlign(delim[c]));
+      const rows = [];
+      i++;
+      while (lines[i + 1] && lines[i + 1].trim() && lines[i + 1].includes("|")) {
+        const cells = plCells(lines[++i].trim());
+        // Ragged rows are padded and over-long ones are cut, which is what every other
+        // markdown does — a table that silently grew a column would be worse.
+        rows.push(head.map((_, c) => cells[c] || ""));
+      }
+      block(indent, { t: "table", head, align, rows });
+      continue;
+    }
+    if (body.startsWith(">")) {
+      const buf = [];
+      while (i < lines.length && lines[i].trim().startsWith(">")) {
+        buf.push(lines[i++].trim().replace(/^>[ \t]?/, ""));
+      }
+      i--;
+      block(indent, { t: "quote", blocks: planBlocks(buf.join("\n")) });
       continue;
     }
     const ord = body.match(PL_ORDER);
@@ -3558,9 +3885,10 @@ function planBlocks(text) {
     }
     if (!para && PL_CAPS(body)) {
       // Only where a block starts. Mid-paragraph a caps line is somebody shouting, and
-      // promoting it to a heading would cut the sentence it belongs to in half.
+      // promoting it to a heading would cut the sentence it belongs to in half. Its
+      // level is not decided here: see the note at the end of this function.
       frames.length = 0;
-      roots.push({ t: "h", level: 1, text: body });
+      roots.push({ t: "h", level: null, text: body });
       continue;
     }
     closeTo(indent);
@@ -3568,39 +3896,90 @@ function planBlocks(text) {
     paraAt = indent;
     into().push(para);
   }
+  /* Heading levels are decided here, at the end, because they are relative to the field
+     rather than absolute — and because a caps heading has no number on it to be relative
+     to. Two rules, and both are about the outline a screen reader reads out:
+
+     A CAPS LINE IS AS DEEP AS THE SHALLOWEST `#` IN THE FIELD. The two spellings are
+     peers when a plan mixes them — an agent writing "OPEN QUESTIONS" under a run of `##`
+     sections means another section, not a sub-section of the last one.
+
+     THE SHALLOWEST HEADING IS THE TOP. A plan whose headings are all `##` still starts at
+     the top of its own document; leaving it at `<h5>` under the section's `<h3>` puts a
+     gap in the outline that nothing in the text explains.
+
+     Headings only ever land in `roots`, so this is the whole set of them. */
+  const heads = roots.filter((b) => b.t === "h");
+  const atx = heads.filter((b) => b.level != null).map((b) => b.level);
+  const top = atx.length ? Math.min(...atx) : 1;
+  for (const b of heads) b.level = Math.max(1, (b.level ?? top) - top + 1);
   return roots;
 }
 
-/** Blocks, as markup. `<ol>` keeps the semantics a screen reader announces; the marker
-    beside it is the author's own and is hidden from that announcement so the item is
-    not numbered twice. */
-function planHtml(blocks) {
-  return blocks.map((b) => {
-    if (b.t === "h") {
-      const tag = `h${3 + b.level}`;
-      return `<${tag} class="pl-h">${planInline(esc(b.text))}</${tag}>`;
-    }
-    if (b.t === "lead") {
-      return `<p class="pl-lead"><span class="pl-lead-main">${planInline(esc(b.text))}</span>
-        <span class="pl-aside">${planInline(esc(b.aside))}</span></p>`;
-    }
-    if (b.t === "pre") {
-      // Focusable, and named: it scrolls sideways when the diagram is wider than the
-      // measure, and a scroll only a mouse can reach is not on this page (gc-uu8).
-      return `<pre class="pl-pre" tabindex="0" role="group"
-        aria-label="Preformatted block">${esc(b.text)}</pre>`;
-    }
-    if (b.t === "list") {
-      const tag = b.ordered ? "ol" : "ul";
-      return `<${tag} class="pl-list">${b.items.map((it) => `<li class="pl-item">
-        <span class="pl-mark" aria-hidden="true">${esc(it.mark)}</span>
-        <div class="pl-body">${planHtml(it.blocks)}</div>
-      </li>`).join("")}</${tag}>`;
-    }
-    return `<p class="pl-p">${planInline(esc(b.text))}</p>`;
-  }).join("");
+/* ---- blocks, as elements ---- */
+
+/** A verbatim block: a fence, or a run of box drawing. Focusable and named, because it
+    scrolls sideways when the content is wider than the measure and a scroll only a mouse
+    can reach is not on this page. A fence keeps its info string on the `<code>` element
+    in `data-lang` — shown to the reader as a label beside the block, and left in the DOM
+    for gc-8v0 to find its own blocks by. */
+function planPre(b) {
+  const pre = pel("pre", { class: "pl-pre", tabindex: "0", role: "group",
+    "aria-label": b.lang ? `Code block, ${b.lang}` : "Preformatted block" },
+  [b.lang ? pel("code", { class: "pl-code", "data-lang": b.lang }, [b.text]) : b.text]);
+  return b.lang
+    ? pel("div", { class: "pl-codewrap" }, [pel("span", { class: "pl-lang" }, [b.lang]), pre])
+    : pre;
 }
-const planProse = (text) => planHtml(planBlocks(text));
+
+/** A table, in a box that scrolls. The box is what keeps a nine-column table from
+    widening the whole document, and it is focusable for the same reason the `<pre>`
+    above it is: the scroll has to belong to the keyboard too. */
+function planTable(b) {
+  const cell = (tag, text, i) => pel(tag, {
+    class: b.align[i] ? `pl-al-${b.align[i]}` : null,
+    scope: tag === "th" ? "col" : null,
+  }, planInline(text));
+  return pel("div", { class: "pl-tw", tabindex: "0", role: "group", "aria-label": "Table" }, [
+    pel("table", { class: "pl-table" }, [
+      pel("thead", {}, [pel("tr", {}, b.head.map((c, i) => cell("th", c, i)))]),
+      pel("tbody", {}, b.rows.map((r) => pel("tr", {}, r.map((c, i) => cell("td", c, i))))),
+    ]),
+  ]);
+}
+
+/** One block. `<ol>` keeps the semantics a screen reader announces; the marker beside it
+    is the author's own and is hidden from that announcement so the item is not numbered
+    twice. */
+function planNode(b) {
+  if (b.t === "h") return pel(`h${3 + b.level}`, { class: "pl-h" }, planInline(b.text));
+  if (b.t === "hr") return pel("hr", { class: "pl-hr" });
+  if (b.t === "pre") return planPre(b);
+  if (b.t === "table") return planTable(b);
+  if (b.t === "quote") return pel("blockquote", { class: "pl-quote" }, [planNodes(b.blocks)]);
+  if (b.t === "lead") {
+    return pel("p", { class: "pl-lead" }, [
+      pel("span", { class: "pl-lead-main" }, planInline(b.text)),
+      pel("span", { class: "pl-aside" }, planInline(b.aside)),
+    ]);
+  }
+  if (b.t === "list") {
+    return pel(b.ordered ? "ol" : "ul", { class: "pl-list" }, b.items.map((it) =>
+      pel("li", { class: "pl-item" }, [
+        pel("span", { class: "pl-mark", "aria-hidden": "true" }, [it.mark]),
+        pel("div", { class: "pl-body" }, [planNodes(it.blocks)]),
+      ])));
+  }
+  return pel("p", { class: "pl-p" }, planInline(b.text));
+}
+
+function planNodes(blocks) {
+  const frag = document.createDocumentFragment();
+  for (const b of blocks) if (b) frag.append(planNode(b));
+  return frag;
+}
+
+const planProse = (text) => planNodes(planBlocks(text));
 
 /* ---- the view ----
 
@@ -3749,27 +4128,52 @@ function planBeat() {
   </div>`;
 }
 
+/** Said where the field is, not once at the top: a plan can be whole and its acceptance
+    criteria clipped, and the reader needs to know which of the two they are missing. */
+const planClipped = () => pel("p", { class: "form-clipped" }, [
+  "The console only has part of this field — it is longer than one response carries. "
+    + "Read the whole thing with ",
+  pel("code", { class: "mono" }, [`bd show ${state.plan.id}`]),
+  ".",
+]);
+
 /** The prose half, out of `GET /api/bead` — the same fetch and the same four states the
-    Board's pane draws, rendered rather than pre-wrapped. */
-function plansProseHtml() {
+    Board's pane draws, rendered rather than pre-wrapped. NODES rather than a string of
+    markup: everything below this line is a bead an agent wrote, so see the renderer's
+    header. The three "nothing to draw" answers are this console's own words and go
+    through the page's own boxes; the one that is not — the server's error text — is a
+    text node like every other borrowed string here.
+
+    RAW IS THE SAME FUNCTION, not a second view (gc-cmk). The fields, their order, their
+    headings and their clipped notes are one answer to "what is written on this bead";
+    only the last line of each section changes, so the toggle cannot drift into showing
+    a different set of fields from the one it is supposed to be the source of. */
+function plansProseNodes() {
   const key = planKey();
   const d = state.planData && state.planData.key === key ? state.planData : null;
-  if (!d || d.loading) return '<div class="pane-wait">reading the bead…</div>';
-  if (d.error) return `<div class="error-note">${esc(d.error)}</div>`;
+  if (!d || d.loading) return planStatic('<div class="pane-wait">reading the bead…</div>');
+  if (d.error) return pel("div", { class: "error-note" }, [d.error]);
   const p = d.data || {};
   const written = PLAN_FIELDS.filter(([k]) => p[k]);
   if (!written.length) {
-    return empty("Nothing is written on this bead — no plan, no criteria, no context.");
+    return planStatic(empty("Nothing is written on this bead — no plan, no criteria, no context."));
   }
   const short = new Set(p.clipped || []);
-  return written.map(([k, label]) => `
-    <section class="plan-sec">
-      <h3 class="plan-sec-head">${esc(label)}</h3>
-      ${short.has(k) ? `<p class="form-clipped">The console only has part of this field —
-        it is longer than one response carries. Read the whole thing with
-        <code class="mono">bd show ${esc(state.plan.id)}</code>.</p>` : ""}
-      ${planProse(p[k])}
-    </section>`).join("");
+  const frag = document.createDocumentFragment();
+  for (const [k, label] of written) {
+    frag.append(pel("section", { class: "plan-sec" }, [
+      pel("h3", { class: "plan-sec-head" }, [label]),
+      short.has(k) ? planClipped() : null,
+      state.planRaw
+        // Focusable and scrolling sideways, like every other verbatim block on the page:
+        // the source is hard-wrapped at somebody's terminal width and rewrapping it here
+        // would make it a third rendering rather than the thing being checked against.
+        ? pel("pre", { class: "pl-pre pl-raw", tabindex: "0", role: "group",
+          "aria-label": `${label}, source` }, [p[k]])
+        : planProse(p[k]),
+    ]));
+  }
+  return frag;
 }
 
 function plansDocHtml(m) {
@@ -3795,6 +4199,18 @@ function plansDocHtml(m) {
         ${b.priority == null ? "" : `<span class="badge p${esc(b.priority)}">P${esc(b.priority)}</span>`}
         ${meta.map((v) => `<span>${esc(v)}</span>`).join("")}
       </div>
+      <!-- The recovery path for the renderer, and the reason it is allowed to interpret
+           somebody else's writing at all: whatever it decides a line meant, the line
+           itself is one press away (gc-cmk). A toggle rather than two buttons, with a
+           stable name and aria-pressed, because it is one control with a state — and it
+           says which state it is in in words as well, since "pressed" is a colour. -->
+      <div class="plan-view">
+        <button type="button" class="chip ${state.planRaw ? "is-active" : ""}"
+          data-plan-raw="1" aria-pressed="${state.planRaw}">Source</button>
+        <span class="plan-view-note">${state.planRaw
+    ? "Exactly as it is stored — markdown unrendered."
+    : "Rendered from markdown. Open the source to check it."}</span>
+      </div>
       <!-- The whole of the operator's loop, always live and the same block the Board's
            pane carries (beadActs): ask an agent to revise this, revise it yourself, or —
            on a console bound to this machine — approve it and put an agent on it. All of
@@ -3803,21 +4219,29 @@ function plansDocHtml(m) {
       ${beadActs("plans")}
     </header>
     ${planBeat()}
-    ${plansProseHtml()}`;
+    <div id="plans-prose"></div>`;
 }
 
 /** The document half, painted on its own. The page scrolls, not this element, so a
     repaint keeps the reader's place for free — but focus does not, so the controls and
-    the scrollable `<pre>` blocks are found again by key like every other panel here. */
+    the scrollable blocks are found again by key like every other panel here.
+
+    Two steps, and the order is the point: the chrome around the plan is this console's
+    own markup and is written with innerHTML like the rest of the page, then the plan
+    itself is APPENDED as nodes. Nothing an agent wrote passes through the first step.
+    The scrollable blocks get their key after the append, since the count of them is
+    whatever the plan turned out to contain. */
 function paintPlansDoc(m) {
   const el = $("#plans-doc");
   const d = document.activeElement && document.activeElement.dataset;
-  const was = d && (d.form ? `f:${d.form}` : d.pre ? `p:${d.pre}` : "");
+  const was = d && (d.form ? `f:${d.form}` : d.pre ? `p:${d.pre}` : d.planRaw ? "r:1" : "");
   el.innerHTML = plansDocHtml(m || backlogModel("all"));
-  $$("#plans-doc .pl-pre").forEach((n, i) => { n.dataset.pre = String(i); });
+  $("#plans-prose")?.append(plansProseNodes());
+  $$("#plans-doc .pl-pre, #plans-doc .pl-tw").forEach((n, i) => { n.dataset.pre = String(i); });
   if (was) {
-    $$("#plans-doc [data-form], #plans-doc [data-pre]")
-      .find((n) => (n.dataset.form ? `f:${n.dataset.form}` : `p:${n.dataset.pre}`) === was)
+    $$("#plans-doc [data-form], #plans-doc [data-pre], #plans-doc [data-plan-raw]")
+      .find((n) => (n.dataset.form ? `f:${n.dataset.form}`
+        : n.dataset.pre ? `p:${n.dataset.pre}` : "r:1") === was)
       ?.focus();
   }
 }
@@ -3990,6 +4414,13 @@ $("#view-plans").addEventListener("click", (ev) => {
   if (ev.target.closest("[data-form-save]")) return void submitForm();
   if (ev.target.closest("[data-dispatch-reload]")) return void rereadForApproval();
   if (ev.target.closest("[data-plan-seen]")) return void dismissPlanChange();
+  if (ev.target.closest("[data-plan-raw]")) {
+    // Only the document repaints. The form under it — if one is open — is a separate
+    // element and keeps whatever is typed in it: reading the source of a plan you are
+    // half way through writing feedback on is exactly when this button gets pressed.
+    state.planRaw = !state.planRaw;
+    return void paintPlansDoc();
+  }
   const clash = ev.target.closest("[data-clash]");
   if (clash) return void resolveClash(clash.dataset.clash, Number(clash.dataset.clashI));
   const row = ev.target.closest("[data-plan]");

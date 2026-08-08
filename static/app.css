@@ -1058,15 +1058,20 @@ main { max-width: 1400px; margin: 0 auto; padding: 18px 16px 28px; }
 /* The measure. A plan is prose and prose has a comfortable line length; wider than this
    the eye loses the start of the next line, which is the failure that made a 390px
    column and a 1200px one both wrong for the same text. */
-.plan-sec > .pl-h, .plan-sec > .pl-p, .plan-sec > .pl-list, .plan-sec > .pl-pre {
+.plan-sec > .pl-h, .plan-sec > .pl-p, .plan-sec > .pl-list, .plan-sec > .pl-pre,
+.plan-sec > .pl-quote, .plan-sec > .pl-hr, .plan-sec > .pl-codewrap {
   max-width: 74ch;
 }
+/* Three sizes, and they are three sizes rather than three weights because a plan with
+   markdown in it nests: the renderer lifts a field's shallowest heading to `h4`, so this
+   scale always starts at the top and a reader can tell depth at a glance without
+   counting. `h3` is the field's own name above all of them (.plan-sec-head). */
 .pl-h {
-  margin-top: 20px; font-size: 14px; font-weight: 650; letter-spacing: .01em;
-  text-transform: none; overflow-wrap: anywhere;
+  margin-top: 22px; font-size: 16.5px; font-weight: 680; letter-spacing: -.01em;
+  line-height: 1.35; text-transform: none; overflow-wrap: anywhere;
 }
-h5.pl-h { font-size: 13px; color: var(--muted); }
-h6.pl-h { font-size: 12.5px; color: var(--muted); }
+h5.pl-h { font-size: 14.5px; font-weight: 660; letter-spacing: 0; }
+h6.pl-h { font-size: 13px; font-weight: 650; letter-spacing: 0; color: var(--muted); }
 .pl-p { margin-top: 10px; font-size: 14.5px; line-height: 1.65; overflow-wrap: anywhere; }
 .pl-h + .pl-p, .pl-h + .pl-list { margin-top: 8px; }
 /* Markers are the author's own (see planHtml), so the list draws none of its own and
@@ -1106,7 +1111,72 @@ h6.pl-h { font-size: 12.5px; color: var(--muted); }
   font-family: var(--mono); font-size: 12.5px; line-height: 1.5;
 }
 .pl-pre:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
-.pl-p code, .pl-item code { padding: 1px 5px; background: var(--surface-3); border-radius: 4px; }
+.pl-icode { padding: 1px 5px; background: var(--surface-3); border-radius: 4px; }
+
+/* ---------- markdown in a plan (gc-cmk) ----------
+   Every class below is one the renderer emits out of its own allowlist, so this block
+   and PL_TAGS in app.js are two halves of the same list — a plan cannot contain an
+   element that neither of them knows about. */
+.pl-strong { font-weight: 680; }
+.pl-em { font-style: italic; }
+/* A link in a plan leaves the console, so it is underlined rather than only coloured —
+   the same rule as everywhere else here: colour is never the only carrier of meaning. */
+.pl-link { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
+.pl-link:hover { text-decoration-thickness: 2px; }
+.pl-link:focus-visible {
+  outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 2px;
+}
+.pl-hr { margin: 18px 0 0; border: 0; border-top: 1px solid var(--border); }
+/* A quotation, marked by a rule down its edge as well as by its colour. */
+.pl-quote {
+  margin-top: 12px; padding: 2px 0 2px 14px;
+  border-left: 3px solid var(--border); color: var(--muted);
+}
+.pl-quote > :first-child { margin-top: 0; }
+/* A fenced block keeps the language the author wrote on it, and shows it: it is
+   information they put there deliberately, and this label is the only place a reader
+   sees it without opening the source. The attribute it comes from stays on the <code>
+   element underneath — see planPre(). */
+.pl-codewrap { margin-top: 12px; }
+.pl-codewrap > .pl-pre { margin-top: 0; }
+.pl-lang {
+  display: inline-block; margin-bottom: 4px; padding: 1px 7px;
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: .04em;
+  color: var(--muted); background: var(--surface-3); border-radius: 4px;
+}
+/* A table scrolls inside its own box rather than widening the document. The measure is
+   the whole reason this tab exists and a nine-column table would take it apart, so the
+   box is the one thing here allowed past 74ch — and it is focusable, because that
+   sideways scroll has to belong to the keyboard too. */
+.pl-tw {
+  display: inline-block; max-width: 100%; margin-top: 12px; overflow-x: auto;
+  vertical-align: top;
+  border: 1px solid var(--border-soft); border-radius: var(--radius-sm);
+}
+.pl-tw:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+/* Content width, not full width: a three-column table stretched across the document is
+   three columns of whitespace with numbers at the far edges. The box above it is what
+   stops a wide one from doing the opposite. */
+.pl-table { border-collapse: collapse; font-size: 13.5px; line-height: 1.5; }
+.pl-table th, .pl-table td {
+  padding: 7px 12px; text-align: left; vertical-align: top;
+  border-bottom: 1px solid var(--border-soft);
+}
+.pl-table thead th { background: var(--surface-2); font-weight: 650; white-space: nowrap; }
+.pl-table tbody tr:last-child td { border-bottom: 0; }
+.pl-table .pl-al-l { text-align: left; }
+.pl-table .pl-al-c { text-align: center; }
+.pl-table .pl-al-r { text-align: right; font-variant-numeric: tabular-nums; }
+/* The source itself. Not held to the measure — it is already wrapped at whatever width
+   its author's terminal was, and re-wrapping it would make this a third rendering
+   instead of the thing the other two are checked against. */
+.plan-sec > .pl-raw { max-width: none; }
+/* The toggle between the two, up with the plan's identity rather than in the row of
+   buttons that change something: this one is about reading. */
+.plan-view {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 12px;
+}
+.plan-view-note { font-size: 11.5px; line-height: 1.45; color: var(--muted); }
 /* The composer and the editor, under the plan rather than over it. */
 .plans-form:not(:empty) {
   margin-top: 20px; background: var(--surface); border: 1px solid var(--border);
@@ -1228,6 +1298,10 @@ h6.pl-h { font-size: 12.5px; color: var(--muted); }
   .pl-p { font-size: 14.5px; }
   .pl-mark { min-width: 1.8em; }
   .pl-item { gap: 8px; }
+  /* A table on a phone scrolls in its box, and the box is the width of the screen. The
+     cells lose their padding rather than their type size, for the same reason as above. */
+  .pl-table th, .pl-table td { padding: 7px 9px; }
+  .pl-quote { padding-left: 11px; }
   /* Taller than the clash box, not shorter: this is the plan somebody is about to sign
      off on, and a phone is where they are most likely to be doing it. */
   .plan-text { max-height: 220px; }

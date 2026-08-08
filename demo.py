@@ -156,6 +156,15 @@ def prose(backlog_block):
               attached, and so a change to it is checked against real structure rather
               than against one flat paragraph. Keep it structured; a fixture that was
               only prose would let planBlocks() rot silently.
+      ba-34   THE MARKDOWN CASE (gc-cmk): a plan written the way the operator asked to
+              be able to write one — headings, a table with an alignment row, a nested
+              list, a fenced C# block, a blockquote, a rule, emphasis and inline code.
+              It is the fixture the renderer is developed against, and the last section
+              of it is the SECURITY case: the plan quotes a hostile webhook payload and
+              a `javascript:` link, both of which have to arrive on the page as visible
+              text. That check belongs in the fixtures rather than in a scratch bead
+              somebody has to remember to recreate — this is a page that can dispatch
+              work, and the demo is the only test harness this project has.
       wp-122  a blocked card, so the pane's blocked-by list has something real above
               prose that says what the block is actually about.
       wp-90   closed with a reason, and notes underneath it — the retro case.
@@ -300,6 +309,66 @@ OPEN QUESTIONS — these change the shape, so answer before building:
      single number and the rule above is wrong.""",
                 "acceptance": "A split refund reconciles to the cent against the "
                               "ledger for every split the fixtures cover.",
+            },
+            # Markdown, and the two things the renderer must refuse — see the note at the
+            # top of this function. Keep the last section: it is the acceptance test for
+            # gc-cmk, and a fixture nobody can see is a check nobody runs.
+            "ba-34": {
+                "design": """## Retry schedule
+
+Deliveries retry on a **fixed ladder** rather than a jittered exponential. Support
+has to be able to say *when* the next attempt is, and "somewhere between four and
+eleven minutes" is not an answer to give a customer.
+
+| Attempt | Delay | Cumulative |
+| :--- | ---: | ---: |
+| 1 | 30s | 30s |
+| 2 | 2m | 2m 30s |
+| 3 | 10m | 12m 30s |
+| 4 | 1h | 1h 12m |
+| 5 | 6h | 7h 12m |
+
+After the fifth the delivery is parked and the endpoint's owner is mailed once.
+
+## The change
+
+1. `DeliveryAttempt` gains `next_at`
+   - written by the scheduler, never by the handler
+   - indexed, because the poller reads it every second
+2. The handler becomes idempotent
+   - keyed on `(endpoint_id, event_id)`
+   - a replay returns the first result rather than posting again
+3. Parking is a state, not a deleted row
+
+```csharp
+public sealed record RetryPolicy(TimeSpan[] Ladder)
+{
+    public TimeSpan? Next(int attempt) =>
+        attempt < Ladder.Length ? Ladder[attempt] : null;   // null means park it
+}
+```
+
+> Endpoint owners can see the ladder in the dashboard, so changing it is a product
+> decision rather than an ops one. Ask before you touch the numbers.
+
+---
+
+## Quoting payloads is the part that bites
+
+The failure log shows the payload that failed, and a webhook payload is text somebody
+else wrote. It is quoted, never interpreted: a payload of <script>alert(1)</script> is
+twenty characters on a page, and a link written as [docs](javascript:alert(1)) is not a
+link at all. The [payload format](https://example.com/webhooks) is fixed, and the
+delivery log lives at https://example.com/status.
+
+OPEN QUESTIONS
+
+  1. Does the ladder restart after a manual replay, or carry on where it stopped?
+  2. Do we park per endpoint or per event? Per endpoint is one angry customer; per
+     event is a queue that never drains.""",
+                "acceptance": "A delivery that fails five times is parked, its owner is "
+                              "mailed once, and a replay of a delivered event returns "
+                              "the first result rather than posting twice.",
             },
             "ba-40": {
                 "desc": "Reconcile the split-refund rounding against the ledger and "
@@ -679,8 +748,10 @@ def fixtures():
             _bead("ba-36", "Split the settlement report by payment method", "task", 2,
                   "hooked", parent="ba-30", assignee="billing_api/polecats/Rictus",
                   hours=3),
+            # THE MARKDOWN CASE (gc-cmk) — see the note in prose(). It carries the plan
+            # the renderer is checked against, including the two things it must refuse.
             _bead("ba-34", "Retry webhook deliveries with exponential backoff", "feature",
-                  2, hours=12),
+                  2, plan=True, hours=12),
             _bead("ba-38", "Drop the legacy /v1 pricing endpoint", "chore", 3, hours=30),
             _bead("ba-29", "Backfill missing customer tax ids", "chore", 2, "closed",
                   parent="ba-30", reason="Merged in #477.", hours=7),
