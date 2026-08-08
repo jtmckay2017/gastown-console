@@ -1,0 +1,7 @@
+{
+  "label": "Restart on the latest",
+  "note": "restarts the console you are reading — the page blinks and comes back",
+  "steps": [
+    {"name": "restart", "run": ["./start.sh"], "timeout": 120}
+  ]
+}

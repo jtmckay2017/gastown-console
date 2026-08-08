@@ -67,7 +67,11 @@ whose whole job is to be trustworthy when the town is not quiet. `watch` costs o
 `capture-pane` for each session under
 lease — never more than `panes.MAX_WATCHED`, and none at all when nobody is watching, which is
 nearly always. `backlog` is the heaviest of the lot — a whole `bd list --all` per beads repo —
-which is why it runs on the slowest cadence in the table and trims hard before it caches.
+which is why it runs on the slowest cadence in the table and trims hard before it caches. `latest`
+is the cheapest — two small JSON files and a seek to the end of a log per rig, no `gt`, no
+`bd`, no Dolt — and it runs at the *fastest* cadence in the table anyway, for the opposite
+reason to everything else here: it is the one panel somebody sits and watches, because it
+is the progress of a build they just started.
 
 `refresh()` is called only from the scheduler pool, and it returns immediately under `--demo`
 so no read path can shell out — or touch a real transcript, or a real tmux socket, or a real
@@ -81,13 +85,22 @@ queued onto the scheduler could not give one — it would be exactly the fire-an
 feature exists to rule out. That is a licence for a POST and for nothing else. If you find
 yourself wanting a GET to shell out, you want a scheduler entry.
 
-The dispatch is the longest of them by far — `gt sling` spawns a polecat and boots a rig, and
-it is allowed three minutes. That is deliberate: the worst answer this console can give is "it
+`run-latest` is the exception inside that exception, and it is worth being exact about
+what it does and does not bend. The handler does no slow work at all — it validates, writes
+a claim file and spawns a **detached runner**, then returns. It is a POST rather than a
+scheduler entry because a human pressed a button and is owed an answer about whether it
+started; it does not block, because the *result* is a twenty-minute Unity build and no
+answer that takes twenty minutes is a response. So "it started" is the synchronous answer,
+and the `latest` read is where it finishes. That is also what makes the console able to
+restart itself — see latest.py.
+
+The dispatch is the longest of the blocking ones by far — `gt sling` spawns a polecat and
+boots a rig, and it is allowed three minutes. That is deliberate: the worst answer this console can give is "it
 failed" about a dispatch that actually ran, so on a timeout it says it does not know, rather
 than guessing at the cheaper-sounding half.
 
-Every place that spawns a subprocess (`refresh()`, `send_mail()`, `edit.py`, `dispatch.py`, and
-`panes.py`/`beads.py` beneath them) is demo-guarded. Keep it that way.
+Every place that spawns a subprocess (`refresh()`, `send_mail()`, `edit.py`, `dispatch.py`,
+`latest.py`, and `panes.py`/`beads.py` beneath them) is demo-guarded. Keep it that way.
 
 ## Hard constraint 3: nothing is reachable by mouse only
 
@@ -165,6 +178,7 @@ unfinished feature.
 | `bead-edit` | `bd update` — title, type, priority, description, design, acceptance, notes | `edit.py` | anywhere |
 | `bead-link` | `bd dep add`, or `bd update --parent` | `edit.py` | anywhere |
 | `dispatch` | `bd comment`, then `gt sling` | `dispatch.py` | **the loopback only** |
+| `run-latest` | `git fetch`, `git merge --ff-only`, then the rig's declared steps | `latest.py` | **the loopback only** |
 
 Two *surfaces* open these forms — the Board tab's pane and the Plans tab — and that is a
 front-end fact, not a fifth and sixth endpoint. `HOSTS` in `app.js` is the whole of the
@@ -196,6 +210,27 @@ stalled queue and restarting one are two different risk classes as well, and a s
 control is not a thing that arrives as part of a diagnostic. `bd`'s vocabulary is much larger
 than this table and the gap is the point — adding a row to it is a design decision that needs a
 human, exactly like a new endpoint is.
+
+**And the sixth row builds and launches a binary** (gc-7xg). `run-latest` brings a rig's
+checkout up to date and runs whatever *that rig* declares "the latest, running" means. It
+is the same posture as `dispatch` — loopback only, absent rather than disabled — for the
+same reason: it is the most powerful thing the console can do to a machine, even though it
+is the least powerful thing it can do to a *plan*. Three things about it are decisions
+rather than implementation, and the header of `latest.py` argues each one:
+
+- **The rig declares, the console reads.** A `run-latest.json` in the rig, in either of two
+  places — the machine's own, or one the rig ships in its repo. Nothing in the console names
+  a rig, so adding a third one is a file in that rig and no code change here. That property
+  is the acceptance test, not a nicety: a hardcoded pair of rigs is the same defect this
+  town spent a day removing from the game, a list somebody has to remember to update.
+- **The git half belongs to the console, not to the rig.** Fetch, refuse a divergence,
+  `merge --ff-only`, and never a stash, a force, a reset or a checkout. That is written once
+  because it is the expensive part: a stash that looked harmless dropped a `prefix:` line out
+  of a `.beads/config.yaml` on 2026-08-07 and broke a rig's bead routing for a day. A tree
+  that cannot move forward is left exactly as it was and the console says why. It is also
+  what lets the panel say what it DID — commits pulled, which step failed, what was launched
+  — which a rig-side shell script could never have been asked.
+- **It is a job, not a call.** See the writes section above, and `docs/run-latest.md`.
 
 **The console can now start an agent, and that is the fifth row.** `dispatch` approves a plan
 and slings the bead, which spawns a fresh polecat that will write code and open a merge
@@ -317,18 +352,19 @@ Other things not to erode:
 
 | Path | What it is |
 |---|---|
-| `server.py` | HTTP handlers + the refresh scheduler + `READS`/`WRITE_ACTIONS`. ~460 lines and it should not grow much: handlers, the scheduler, the two tables, nothing else. Anything a handler needs to *know* belongs in the module that owns the read — or, for a write, the one that owns the write. `write_bead()` is the shape to copy: resolve, delegate, fold the answer into the cache, mark due. It also owns the one thing that is decided by where the console is bound — `LOCAL`, and the three places it shows up: the allowlist, `_page()`, and the startup banner. |
+| `server.py` | HTTP handlers + the refresh scheduler + `READS`/`WRITE_ACTIONS`. ~580 lines, most of it comment, and it should not grow much: handlers, the scheduler, the two tables, nothing else. Anything a handler needs to *know* belongs in the module that owns the read — or, for a write, the one that owns the write. `write_bead()` is the shape to copy: resolve, delegate, fold the answer into the cache, mark due. It also owns the one thing that is decided by where the console is bound — `LOCAL`, and the four places it shows up: the allowlist (two entries now), `_page()`, the `latest` read, and the startup banner. |
 | `demo.py` | Synthetic fixtures for `--demo`. |
 | `models.py` | The `models` read: which model each agent runs, from its Claude Code transcript. |
 | `panes.py` | Two reads off the same tmux screens. `panes`: what each agent is *doing*, one summary line per session — `gt`'s `state` field means "has a bead on its hook", not "is working", so this is the console's only source of activity. `watch`: one agent's *whole* screen, for the live terminal view, and only while somebody has that view open. |
 | `beads.py` | The one way to run `bd` — reads (`run_bd`, `show`, `comments`) and writes (`write`) alike. Owns repo discovery and the invocation, because a `bd` call against the wrong directory answers "nothing" instead of failing — see the section above. |
 | `edit.py` | The bead writes: create, edit, link. Owns what may be written, what a conflict is, and the re-read that makes "saved" mean the store agrees. Allowed to be slow on a request path, and the header says why. Its `values`/`norm`/`carried`/`done`/`no` are public because `dispatch.py` answers in the same shape — one payload shape for the pane, not two. |
 | `dispatch.py` | The fifth write, and the only one that *starts* something: approve a plan, record the approval, `gt sling`. Loopback only. Owns all four guards and its own `gt` invocation, because `gt sling` answers in prose rather than JSON and a write wants its failure text. Read its header before changing a line of it — every paragraph in there is a decision somebody already argued through. |
+| `latest.py` | The `latest` read and the `run-latest` write: what each rig declares "the latest, running" means, and the detached runner that does it. Loopback only. The one write that does not block on its own work — the job is a second process, in its own session, with its state on disk, which is what lets the console's own rig restart the console and still have the finished run to show afterwards. Owns the fast-forward safety for every rig, because that is the part nobody should be writing twice. |
 | `flight.py` | The `flight` read: every bead that is neither open nor closed, and who holds it. `gt ready` drops a bead the moment it is picked up and no `gt` read carries an agent's work, so this is the only answer to "what is being worked on". One `bd list` per beads repo in town. |
 | `queued.py` | The `queue` read: what the scheduler is holding, what each item is blocked behind, and — in words — why nothing is dispatching. With deferred dispatch on, a stalled queue and a finished town draw the same blank page; this is the only thing that tells them apart, so it returns a *verdict* and the arithmetic behind it, not just a list. One `gt scheduler status --json`. Not `queue.py` (stdlib, and this directory is `sys.path[0]`) and not `dispatch.py` (the write above): this is the read that can only ever *say* why nothing is dispatching. |
 | `backlog.py` | The `backlog` read: each rig's whole backlog with its structure intact — the epic hierarchy, the `blocks` edges, and why every closed bead closed. The Work tab's reads are all about this minute; this is the one a ceremony reads. Slowest cadence, biggest payload, trimmed hardest. Also owns the prose table behind `GET /api/bead` — the four long fields, kept beside the panel rather than in it — and `apply_write()`, which folds a bead the console just wrote into that cache so a save is visible before the next read lands. |
 | `graph.py` | The same beads, drawn: epic trees and the `blocks` graph as SVG, laid out in stdlib Python. Not a read — it takes what `backlog.py` has already trimmed and rides inside that panel, so the picture and the lists beside it can never be a cadence apart. The one place markup is generated on the server, which is why it does its own escaping. Its nodes are controls rather than boxes — focusable, named, and read out in full by `app.js` — because every title in here is clipped to a pixel budget. |
-| `static/index.html` | The whole page skeleton; every panel is an empty `<div id=…>`. The one exception to "static" is `<meta name="gt-dispatch">`, which the server fills in — see `_page()`. |
+| `static/index.html` | The whole page skeleton; every panel is an empty `<div id=…>`. The one exception to "static" is `<meta name="gt-dispatch">`, which the server fills in — see `_page()`. Note that the *second* loopback-only capability does NOT get a second marker: `run-latest` carries its answer in the `latest` read instead, which is exactly what that function's note asks for. |
 
 The **Plans tab** is the one view that is a document rather than a panel. It draws the same
 `backlog` panel and the same `GET /api/bead` the Board's pane does, and opens the same

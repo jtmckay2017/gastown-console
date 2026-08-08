@@ -35,7 +35,7 @@ town at `~/gt` (override with `--town`).
 
 | Tab | What it shows |
 |---|---|
-| **Overview** | Agents up, rigs, ready work, active hooks, escalations, unread mail · rig health · priority histogram · recently closed |
+| **Overview** | Agents up, rigs, ready work, active hooks, escalations, unread mail · rig health · priority histogram · recently closed · and **Run the latest**: one button per rig that brings that rig's checkout up to date and runs whatever that rig declares "the latest, running" means — build a player and open it, restart a server, whatever it is. Your checkout does not move while agents merge to `origin`, and a build of a stale tree looks exactly like a current one. See [docs/run-latest.md](docs/run-latest.md) |
 | **Work** | What is in flight and who holds it; the scheduler's queue with each blocked item's blocker named, the capacity broken out and, in a sentence, why nothing is dispatching; convoy progress; and every ready issue, with live search and source/priority filters |
 | **Board** | The same beads as a kanban — columns are beads' own statuses (blocked always among them), plus one derived from the agents' screens: "Being worked", because nothing in Gas Town ever writes `in_progress` and a column keyed on it stands empty while polecats work. Swimlanes are the epic hierarchy, and clicking a card opens its gathered context, proposed plan and acceptance criteria beside the board. Where the console writes: draft a bead, revise the plan on one, link two, mail an agent to go and redraft it — and, on a console bound to your own machine, read a finished plan and approve it, which puts an agent on it. The same block of actions is on the Plans tab, which is the other place a plan gets read |
 | **Plans** | The Board says a plan exists; this is where one gets read. Every bead carrying a proposed plan or acceptance criteria, newest first, and the plan itself at full width with its structure rendered — headings, numbered states, sub-points, monospace runs — instead of dumped as a block. It opens on the plans that are **not closed**, because a town finishes most of what it plans and the finished ones bury the live ones; filter by status (`bd`'s own words) or by rig, search by title, id or assignee, and the count says how many plans the filters are holding back. Send an agent feedback on one, revise it yourself, or — on a console bound to your own machine — approve it and put an agent on it, all without leaving the plan you are reading; and if an agent rewrites it while you are reading, the page says so and says which parts moved |
@@ -77,8 +77,11 @@ passthrough and no command palette:
 | `POST /api/bead-edit` | `bd update` — title, type, priority, and the four long fields | anywhere |
 | `POST /api/bead-link` | `bd dep add`, or `bd update --parent` | anywhere |
 | `POST /api/dispatch` | `bd comment`, then `gt sling` | **your own machine only** |
+| `POST /api/run-latest` | `git fetch`, `git merge --ff-only`, then the rig's declared steps | **your own machine only** |
 
-**Nothing deletes.** There is no close, no delete and no unlink.
+**Nothing deletes.** There is no close, no delete and no unlink. `run-latest` never
+stashes, forces, resets or checks out either: a tree it cannot fast-forward is left exactly
+as it was, and it says why.
 
 Every edit is optimistic: the request carries what the console had, the server re-reads the
 bead, and a field somebody else moved in the meantime is **rejected and shown**, never merged

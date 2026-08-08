@@ -62,6 +62,22 @@
   <section class="view is-active" id="view-overview">
     <div class="kpis" id="kpis"></div>
     <div class="grid">
+      <!-- One button per rig, and the only control on this page that changes anything
+           outside the console: bring that rig's checkout up to date and run whatever the
+           rig declares "the latest" means — build a player and open it, restart a server,
+           whatever it is. It exists because a checkout does not move on its own while
+           agents merge to origin all day, and a build of a tree ten commits behind is
+           indistinguishable from a current one until the bugs you filed turn out to be
+           already fixed (gc-7xg).
+           Nothing here names a rig: each one declares its own run-latest.json and this
+           panel draws what it finds, so a third rig needs no change to this console. The
+           buttons are absent — never merely disabled — unless the server is bound to this
+           machine only, exactly like approve-and-dispatch, and for the same reason: this
+           one builds and launches a binary. See latest.py. -->
+      <article class="card span-3">
+        <header class="card-head"><h2>Run the latest</h2><span class="muted" id="latest-note"></span></header>
+        <div id="latest" class="card-body stack"></div>
+      </article>
       <article class="card span-2">
         <header class="card-head"><h2>Rigs</h2><span class="muted" id="rig-count"></span></header>
         <div id="rigs" class="card-body stack"></div>
