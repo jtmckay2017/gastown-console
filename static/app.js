@@ -3241,8 +3241,8 @@ $("#board-q").oninput = (e) => { state.boardq = e.target.value.toLowerCase(); re
 // a console that can start an agent is a different thing from one that cannot, and the
 // operator should not have to open a tab to find out which one they are looking at.
 if (CAN_DISPATCH) {
-  $("#write-note").textContent = "read-only except mail, the bead editor, and "
-    + "approve-and-dispatch (this machine only) — on Board and Plans alike, no delete";
+  $("#write-note").textContent = "read-only except mail, the bead editor, approve-and-"
+    + "dispatch and Run the latest (those two, this machine only) — no delete";
 }
 
 // One delegated listener over the whole tab: the board and the pane are both replaced

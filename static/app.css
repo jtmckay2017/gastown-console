@@ -166,6 +166,10 @@ main { max-width: 1400px; margin: 0 auto; padding: 18px 16px 28px; }
 
 .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .span-2 { grid-column: span 2; }
+/* Full width whatever the column count is. One card uses it — "Run the latest" — because
+   it is the page's primary action and a span-2 card at the top of a 3-up grid leaves a
+   hole beside it that nothing else is short enough to fill. */
+.span-3 { grid-column: 1 / -1; }
 
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
 .card-head {
@@ -907,25 +911,34 @@ main { max-width: 1400px; margin: 0 auto; padding: 18px 16px 28px; }
    here rather than the plain block it is everywhere else, and the detail spans both.
    Below 760px they stack, which puts a full-width Run button under the row it belongs
    to: on a phone this is the one control on the page somebody presses on purpose. */
-.exp.lat { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.exp.lat { display: flex; flex-wrap: wrap; align-items: center; }
+/* Wrap rather than squeeze. The summary asks for 380px and takes whatever is left over;
+   when there is not that much beside the action, the action drops onto its own line
+   instead of pushing the row's badge out of the box — which is exactly what a percentage
+   width on a fixed-size track did here, silently, on the widest of the three rows. */
+.exp.lat .exp-row { flex: 1 1 380px; width: auto; min-width: 0; }
 .lat-act {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  justify-content: flex-end; padding: 10px 12px 10px 0; max-width: 46%;
+  flex: 0 1 auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  justify-content: flex-end; padding: 10px 12px 10px 0;
 }
-.exp.lat .exp-detail { grid-column: 1 / -1; }
+.exp.lat .exp-detail { flex: 0 0 100%; }
 /* Why a button is missing or unpressable, in words rather than in a tooltip — a hover
    is not available on the screen this console is read on (gc-uu8). */
-.lat-why { font-size: 12px; text-align: right; overflow-wrap: anywhere; }
+.lat-why { font-size: 12px; text-align: right; overflow-wrap: anywhere; min-width: 0; }
 /* What the last press answered. A refusal here is a whole sentence — "already running",
    "not a fast-forward", "no run-latest.json" — so it wraps and keeps its own measure
    rather than being clipped into a count's worth of room. It never auto-dismisses. */
 .lat-note { font-size: 12px; text-align: right; max-width: 58%; overflow-wrap: anywhere; }
 .lat-note.is-bad { color: var(--red); }
 @media (max-width: 760px) {
-  .exp.lat { grid-template-columns: minmax(0, 1fr); }
-  .lat-act { max-width: none; padding: 0 12px 12px; justify-content: stretch; }
+  /* One column, and the button goes full width under the row it belongs to — on a phone
+     this is the one control on the page somebody presses on purpose. */
+  .exp.lat .exp-row { flex: 1 1 100%; }
+  /* flex-start, not the flex-end this uses on a wide screen: right-aligning a sentence
+     that is already as wide as the phone pushes it off the edge instead of wrapping it. */
+  .lat-act { flex: 1 1 100%; padding: 0 12px 12px; justify-content: flex-start; }
   .lat-act .btn { flex: 1; justify-content: center; }
-  .lat-why { text-align: left; }
+  .lat-why { flex: 1 1 100%; text-align: left; }
   .lat-note { max-width: none; text-align: left; }
 }
 
