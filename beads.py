@@ -15,10 +15,10 @@ runs with `cwd=repo` — belt and braces, because the failure mode is silent —
 can forget. Callers should also treat a repo that answers with nothing as suspicious
 rather than as empty; backlog.py says so out loud.
 
-WHAT RUNS WHERE. The two readers above this — flight.py and backlog.py — run only on
-the scheduler, because `bd` is heavier than `gt status` and neither has any business on
-a request path; see CLAUDE.md, and note that `refresh()` returns before either of them
-under --demo. `show()` and `write()` are the exception the same document names: they are
+WHAT RUNS WHERE. The three readers above this — flight.py, backlog.py and history.py —
+run only on the scheduler, because `bd` is heavier than `gt status` and none of them has
+any business on a request path; see CLAUDE.md, and note that `refresh()` returns before
+all of them under --demo. `show()` and `write()` are the exception the same document names: they are
 the bead-editing write path (edit.py), which is user-initiated and synchronous by
 definition — an operator pressing Save has to be told whether it landed, and a write
 queued onto a cache would be exactly the fire-and-forget the feature exists to avoid.
@@ -117,8 +117,27 @@ def comments(repo, ident, timeout=20):
     approval records live here (dispatch.py) — a bead's fields belong to whoever is
     planning it, and an audit trail that had to share one would keep colliding with them.
 
-    Write path only, like show(): this is `bd`, so it may not go near a read."""
+    Two callers, and they are on opposite paths: the dispatch write, which is synchronous
+    by definition, and the `history` read (history.py), which is a plan's decision record
+    and runs on the scheduler under a lease. Both are allowed; a request path is not."""
     parsed, err = _bd(repo, ["comments", ident], timeout, strict=True)
+    if err:
+        return None, err
+    return (parsed if isinstance(parsed, list) else []), None
+
+
+def history(repo, ident, limit, timeout=45):
+    """One bead's version history, as (entries, error) — every commit in this rig's
+    database where the row existed, each carrying the WHOLE issue as it stood then. See
+    history.py for what that really means and why it has to be deduped; the shape is
+    Dolt's, not a change log.
+
+    Its own function rather than a run_bd() call because `bd history` does not take
+    `--no-pager` — the flag every list-shaped read here passes — and beads.py owns the
+    argv precisely so a caller never has to know that. Scheduler only, and only under a
+    lease: this is the most expensive read the console makes."""
+    parsed, err = _bd(repo, ["history", ident, "--limit", str(int(limit))],
+                      timeout, strict=True)
     if err:
         return None, err
     return (parsed if isinstance(parsed, list) else []), None

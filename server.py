@@ -24,6 +24,7 @@ import beads
 import dispatch
 import edit
 import flight
+import history
 import latest
 import models
 import panes
@@ -116,6 +117,20 @@ def planned_work():
     return backlog.by_rig(_status(), TOWN) if _status() is not None else (None, COLD)
 
 
+def plan_history():
+    """The "history" read: how the plan somebody is reading got to be what it says, and
+    what was decided along the way. The `backlog` read carries a bead as it stands now,
+    so a principle proposed on Tuesday and withdrawn on Wednesday appears nowhere at all
+    — this is the read that answers "did we already consider that, and why did we say no".
+
+    It is the second read here built on a lease, for the same reason the first one was:
+    `bd history` on one bead is over a second and several megabytes, which is far too
+    much to spend on every plan in town on a cadence and far too much to spend on a
+    request path at all. So it reads the plan the Plans tab says it has open, at most two
+    at a time, and nothing whatsoever when nobody is reading one. See history.py."""
+    return history.state(_status(), TOWN) if _status() is not None else (None, COLD)
+
+
 def latest_runs():
     """The "latest" read: what each rig declares as "the latest, running", and what its
     current or last run of it did. Two small files and a seek to the end of a log per rig
@@ -150,6 +165,13 @@ READS = {
     # every rig. A plan is not a live signal — it changes when somebody files or closes
     # a bead, not between two blinks — so it is read on the order of minutes.
     "backlog":     (planned_work, 180),
+    # The other half of a plan: every version of it and every decision recorded against
+    # it. Far slower and far larger per bead than `backlog` — but only ever for the one
+    # plan somebody has open, and free the rest of the time, so the cadence is set by
+    # what a reader would notice rather than by what the town could afford at scale. An
+    # agent rewriting a plan under the reader is something this tab already calls out
+    # within one backlog read; the history behind it must not lag that by minutes.
+    "history":     (plan_history, 30),
     # Faster than its own cost would demand, because this is the one panel somebody sits
     # and watches: it is the progress of a build they just started, and a twenty-minute
     # Unity step with a thirty-second heartbeat reads as a hung console. Cheap enough to
@@ -468,6 +490,19 @@ class Handler(BaseHTTPRequestHandler):
         for session in qs.get("watch", [])[:1]:
             if panes.watch(session):
                 mark_due("watch")   # a newly opened watch, so the first frame is not a wait
+        # ?plan=<rig>/<id> is the same lease one step over: it renews the console's
+        # interest in ONE plan's version history, which is the most expensive read here
+        # and the only one that would otherwise have to run for every plan in town. Same
+        # shape and the same three properties — a dict write and nothing else on this
+        # thread, a lease that expires rather than a subscription that has to be closed,
+        # and a wake-up on a NEW lease only, so the cadence stays in READS rather than
+        # drifting to whatever the browser's poll rate happens to be. The key is spelled
+        # exactly as the payload keys it (history.key), so a plan cannot be leased under
+        # one name and looked up under another.
+        for ref in qs.get("plan", [])[:1]:
+            rig, _, ident = ref.partition("/")
+            if history.watch(rig, ident):
+                mark_due("history")
         if u.path == "/api/snapshot":
             if qs.get("fresh", ["0"])[0] == "1":
                 mark_due()

@@ -27,15 +27,18 @@ slow forever, on everyone's page at the same time. So:
   read is declared: name → (source, refresh interval). A source is normally `gt` argv; it may
   also be a callable returning `(data, error)`, for a read that is not a `gt` call at all (the
   `models` panel, see `models.py`; the `panes` panel, see `panes.py`; the `flight` and
-  `backlog` panels, see `flight.py` and `backlog.py`) — or for one that is a `gt` call plus a
+  `backlog` panels, see `flight.py` and `backlog.py`; the `history` panel, see
+  `history.py`) — or for one that is a `gt` call plus a
   judgement about what it means (the `queue` panel, see `queued.py`). Adding a read means
   adding a row here, nowhere else — a read that does not fit the `gt`-argv shape is a
   callable, not a second table.
 - HTTP handlers **only read memory the scheduler filled** — never a subprocess, never a file,
   never anything that can be slow. `GET /api/snapshot` returns every panel plus its age;
   `GET /api/panel/<name>` returns one panel in the same shape — the UI uses `/api/snapshot`,
-  `POST /api/mail`, and `/api/panel/watch` for the live terminal view, which wants a faster
-  poll than the page render. `GET /api/bead?rig=&id=` is the one handler that serves
+  `POST /api/mail`, `/api/panel/watch` for the live terminal view, which wants a faster
+  poll than the page render, and `/api/panel/history` once, when a plan is picked, so a
+  lease that did not exist when the last snapshot was taken is not eight seconds of
+  "reading…" under a plan somebody just chose. `GET /api/bead?rig=&id=` is the one handler that serves
   something that is not a panel: one bead's long prose for the Board tab's planning pane,
   out of a dict the `backlog` refresh filled in the same pass that built the panel (see
   `backlog.py`). It is a two-string dict lookup and it obeys the rule for the reason the rule
@@ -44,12 +47,20 @@ slow forever, on everyone's page at the same time. So:
   serve a pane that reads one bead at a time; the measurement is in that file.
 - `?fresh=1` does **not** block — `mark_due()` just sets panels due, and the scheduler picks
   them up a beat later. The UI compensates by re-polling (see `#refresh` in `app.js`).
-- `?watch=<session>` is the same idea one step further, and the only server state the front
-  end can set: it renews a **lease** naming the tmux session an operator has a live terminal
-  view open on (`panes.watch()`), and the scheduler captures that one pane at a fast cadence.
+- `?watch=<session>` is the same idea one step further, and one of the only two pieces of
+  server state the front end can set: it renews a **lease** naming the tmux session an
+  operator has a live terminal view open on (`panes.watch()`), and the scheduler captures
+  that one pane at a fast cadence.
   The handler writes a dict entry and returns; the capture stays on the scheduler like every
   other slow thing. A lease expires on its own, so a closed panel, a backgrounded tab and a
   crashed browser all stop the capture the same way — by no longer asking.
+- `?plan=<rig>/<id>` is the other one, and the same shape for the same reason
+  (`history.watch()`, gc-tmj): it names the plan the Plans tab has open, and the scheduler
+  reads that one bead's version history and decision record. It is the most expensive read
+  in the console — over a second and several megabytes of `bd history` for ONE bead — which
+  is exactly why it may not run for every plan in town on a cadence, and exactly why it is
+  free when nobody is reading one. Two leases at a time here against the watch view's three,
+  because a lease here is two `bd` calls where one there is a `capture-pane`.
 - A failed refresh **keeps the last good data** and attaches an error (`refresh()`), so a
   transient `gt` hiccup never blanks a live panel. Panels carry their own `age`; the UI shows
   the oldest.
@@ -66,8 +77,12 @@ to three seconds on a *quiet* town — the plainest case in the table for the ru
 whose whole job is to be trustworthy when the town is not quiet. `watch` costs one
 `capture-pane` for each session under
 lease — never more than `panes.MAX_WATCHED`, and none at all when nobody is watching, which is
-nearly always. `backlog` is the heaviest of the lot — a whole `bd list --all` per beads repo —
-which is why it runs on the slowest cadence in the table and trims hard before it caches. `latest`
+nearly always. `backlog` is the heaviest of the lot *per pass* — a whole `bd list --all` per beads repo —
+which is why it runs on the slowest cadence in the table and trims hard before it caches.
+`history` is the heaviest *per bead* and the reason the second lease exists: `bd history` on
+one bead is the whole issue at every commit in that rig's database since the row existed —
+1030 entries and 5.5MB for a bead with two real versions — so it is deduped down to a few
+kilobytes before it is cached, and it is never asked for a plan nobody has open. `latest`
 is the cheapest — two small JSON files and a seek to the end of a log per rig, no `gt`, no
 `bd`, no Dolt — and it runs at the *fastest* cadence in the table anyway, for the opposite
 reason to everything else here: it is the one panel somebody sits and watches, because it
@@ -386,13 +401,14 @@ Other things not to erode:
 | `demo.py` | Synthetic fixtures for `--demo`. |
 | `models.py` | The `models` read: which model each agent runs, from its Claude Code transcript. |
 | `panes.py` | Two reads off the same tmux screens. `panes`: what each agent is *doing*, one summary line per session — `gt`'s `state` field means "has a bead on its hook", not "is working", so this is the console's only source of activity. `watch`: one agent's *whole* screen, for the live terminal view, and only while somebody has that view open. |
-| `beads.py` | The one way to run `bd` — reads (`run_bd`, `show`, `comments`) and writes (`write`) alike. Owns repo discovery and the invocation, because a `bd` call against the wrong directory answers "nothing" instead of failing — see the section above. |
+| `beads.py` | The one way to run `bd` — reads (`run_bd`, `show`, `comments`, `history`) and writes (`write`) alike. Owns repo discovery and the invocation, because a `bd` call against the wrong directory answers "nothing" instead of failing — see the section above. |
 | `edit.py` | The bead writes: create, edit, link. Owns what may be written, what a conflict is, and the re-read that makes "saved" mean the store agrees. Allowed to be slow on a request path, and the header says why. Its `values`/`norm`/`carried`/`done`/`no` are public because `dispatch.py` answers in the same shape — one payload shape for the pane, not two. |
 | `dispatch.py` | The fifth write, and the only one that *starts* something: approve a plan, record the approval, `gt sling`. Loopback only. Owns all four guards and its own `gt` invocation, because `gt sling` answers in prose rather than JSON and a write wants its failure text. Read its header before changing a line of it — every paragraph in there is a decision somebody already argued through. |
 | `latest.py` | The `latest` read and the `run-latest` write: what each rig declares "the latest, running" means, and the detached runner that does it. Loopback only. The one write that does not block on its own work — the job is a second process, in its own session, with its state on disk, which is what lets the console's own rig restart the console and still have the finished run to show afterwards. Owns the fast-forward safety for every rig, because that is the part nobody should be writing twice. |
 | `flight.py` | The `flight` read: every bead that is neither open nor closed, and who holds it. `gt ready` drops a bead the moment it is picked up and no `gt` read carries an agent's work, so this is the only answer to "what is being worked on". One `bd list` per beads repo in town. |
 | `queued.py` | The `queue` read: what the scheduler is holding, what each item is blocked behind, and — in words — why nothing is dispatching. With deferred dispatch on, a stalled queue and a finished town draw the same blank page; this is the only thing that tells them apart, so it returns a *verdict* and the arithmetic behind it, not just a list. One `gt scheduler status --json`. Not `queue.py` (stdlib, and this directory is `sys.path[0]`) and not `dispatch.py` (the write above): this is the read that can only ever *say* why nothing is dispatching. |
 | `backlog.py` | The `backlog` read: each rig's whole backlog with its structure intact — the epic hierarchy, the `blocks` edges, and why every closed bead closed. The Work tab's reads are all about this minute; this is the one a ceremony reads. Slowest cadence, biggest payload, trimmed hardest. Also owns the prose table behind `GET /api/bead` — the four long fields, kept beside the panel rather than in it — and `apply_write()`, which folds a bead the console just wrote into that cache so a save is visible before the next read lands. |
+| `history.py` | The `history` read: how the plan somebody is reading got to be what it says, and what was decided on the way. Two sources, kept apart on purpose — versions from `bd history` (Dolt's own record, and 99% redundant: 1030 entries and 5.5MB for a bead with two real versions, so the dedupe *is* the read), decisions from `bd comments`, because that is where a decision already lives and a comment survives the rewrite of the body that the version list beside it is recording. The second read in the console built on a LEASE, and for the same reason as the first: far too expensive for every plan in town on a cadence, and free when nobody is reading one. Owns the prose differ too — `difflib` on lines, with reworded lines drawn once with the changed words marked rather than twice in red and green. And it owns the payload budget, which is the second half of "no unbounded query": forty versions of five prose fields would be a megabyte on every eight-second poll, so each half of the read spends a character budget newest-first and says what it could not carry, rather than dropping a row and reporting a shorter history than the store holds. |
 | `graph.py` | The same beads, drawn: epic trees and the `blocks` graph as SVG, laid out in stdlib Python. Not a read — it takes what `backlog.py` has already trimmed and rides inside that panel, so the picture and the lists beside it can never be a cadence apart. The one place markup is generated on the server, which is why it does its own escaping. Its nodes are controls rather than boxes — focusable, named, and read out in full by `app.js` — because every title in here is clipped to a pixel budget. |
 | `static/index.html` | The whole page skeleton; every panel is an empty `<div id=…>`. The one exception to "static" is `<meta name="gt-dispatch">`, which the server fills in — see `_page()`. Note that the *second* loopback-only capability does NOT get a second marker: `run-latest` carries its answer in the `latest` read instead, which is exactly what that function's note asks for. |
 
@@ -421,12 +437,35 @@ number above the rows is never the whole answer. Note what this tab does *not* b
 happening right now, and a derived lane here would be a third spelling of a bead's state on a
 tab that asks what was written down.
 
+**And it shows how the plan got here, and what was decided** (gc-tmj). Everything else on
+this tab draws the plan as it stands now, which is all the `backlog` read carries — so a
+principle proposed on Tuesday and withdrawn on Wednesday appeared nowhere at all, and the
+question six weeks later is never "what does the plan say", it is "did we already consider
+that, and why did we say no". Under the plan sit two lists, and the split is the design:
+**decisions**, read out of the bead's comments, and **revisions**, read out of Dolt. They are
+in that order because the more valuable one is not the diff — on the very bead gc-tmj cites,
+the design field never changed and both the proposal and its retraction are comments, so a
+version list alone would have drawn a blank on the case it was specified against. Three
+things about it are decisions rather than implementation, and `history.py`'s header argues
+each one: comments are where a decision lives (a comment survives the rewrite the version
+list is recording, and needs no new field and no new write path); the classification is a
+GUESS and says so on every row, showing the word it read and never hiding a comment on the
+strength of one; and the reading is leased rather than precomputed, because it is the most
+expensive read here. It is on the CHROME side of the seam gc-cmk drew — `esc()`ed `innerHTML` like the
+eight other expandable lists, not DOM nodes like the plan above it — because a diff line has
+five fixed shapes and a comment body goes through the shared `prose()`, where a markdown
+renderer is the several-hundred-line parser that argument is about. It stays **read-only** —
+nothing on it writes, and "promote this comment into the plan" would be a new write endpoint, which is a design decision needing a human like
+every other row of that table. What it draws is bounded and says when it was: a truncated
+`bd history`, a dropped version, a clipped comment and a half-failed read each say so in
+words rather than looking like a plan that was never revised.
+
 **And the reading finishes with a decision, on this tab** (gc-d6t). The four things that can
 be done to a bead — edit it, link it, mail an agent about it, approve it and sling it — are
 one block (`beadActs()`) drawn identically here and on the Board's pane, so neither tab can
 quietly grow a capability the other one lacks. `HOSTS[…].acts` is the only difference and it
 is only the wording.
-| `static/app.js` | Fetch, state, and all rendering. Vanilla JS, no framework. Seven lists drill a row down into the rest of what its read already carried; the shared half of that is the "expandable detail" section near the top — `state.open`, `expandRow()`, `detailGrid()`, `prose()`, `paint()`, `expander()`. Expansion keys are namespaced per panel, because one flat set would let a mail id and a rig name mean the same row. It also carries the console's **one renderer** — `planBlocks()`/`planNodes()` in the "plans" section, which turns an agent's `design` field into a document: markdown headings, emphasis, links, tables, blockquotes, rules, nested lists and fenced code that keeps its language, plus the caps headings and hanging-indent numbered states this town's agents were writing first. It is hand-rolled and stays hand-rolled (a markdown dependency breaks constraint 1) and it stays on the *client* (a second server-side markup generator is what `graph.py`'s header asks not to have). **It builds DOM nodes and never a string of markup** — see the next section. |
+| `static/app.js` | Fetch, state, and all rendering. Vanilla JS, no framework. Nine lists drill a row down into the rest of what its read already carried; the shared half of that is the "expandable detail" section near the top — `state.open`, `expandRow()`, `detailGrid()`, `prose()`, `paint()`, `expander()`. Expansion keys are namespaced per panel, because one flat set would let a mail id and a rig name mean the same row. It also carries the console's **one renderer** — `planBlocks()`/`planNodes()` in the "plans" section, which turns an agent's `design` field into a document: markdown headings, emphasis, links, tables, blockquotes, rules, nested lists and fenced code that keeps its language, plus the caps headings and hanging-indent numbered states this town's agents were writing first. It is hand-rolled and stays hand-rolled (a markdown dependency breaks constraint 1) and it stays on the *client* (a second server-side markup generator is what `graph.py`'s header asks not to have). **It builds DOM nodes and never a string of markup** — see the next section. |
 | `static/app.css` | Themes via `:root` custom properties + `:root[data-theme="light"]`. |
 | `start.sh` | Restart helper; `--lan` binds `0.0.0.0` and prints a tokenized URL. |
 

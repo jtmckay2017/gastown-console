@@ -213,6 +213,16 @@
              something they can no longer see. The approval depends on that outright —
              it does not redraw the plan, because the plan it pins is the one above. -->
         <div id="plans-form" class="plans-form"></div>
+        <!-- How the plan above got to be what it says, and what was decided on the way
+             (gc-tmj). It sits BELOW the form rather than between the form and the plan,
+             because the form is the act that follows reading and has to stay next to
+             what it is about; the plan's header carries a one-line summary that jumps
+             here, so nobody has to scroll a fourteen-kilobyte plan to find out there is
+             a retraction underneath it. Its own element, and its own read (`history`),
+             because that read is by far the most expensive in the console and runs only
+             while somebody has a plan open — see history.py. -->
+        <section id="plans-history" class="plans-history"
+                 aria-label="How this plan changed"></section>
       </div>
     </div>
   </section>

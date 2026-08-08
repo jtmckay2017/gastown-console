@@ -133,6 +133,12 @@ const state = {
   plansq: "", plansRig: "all", plansStatus: "active",
   plan: null, planData: null, planLanded: null, planChange: null,
   planNote: "", planBad: false, planAt: "", planRaw: false,
+  // The `history` panel as fetched on its own, the moment a plan is picked. The steady
+  // source is the snapshot — the poll that draws this tab is the poll that renews the
+  // lease — but a lease opened a quarter of a second ago is not in the snapshot yet,
+  // and eight seconds of "reading…" under a plan somebody just chose is the difference
+  // between a feature and a spinner. See pullPlanHistory().
+  planHist: null,
   // The map's last markup. The pictures are the biggest subtree on the page and they
   // scroll inside their own boxes, so they are only rewritten when they change — see
   // renderMap.
@@ -170,7 +176,13 @@ $$(".tab").forEach((t) => {
     // and it only fetches that plan once somebody has actually come to read it — so it
     // is the one view that has something to do at the moment it is switched to, instead
     // of up to eight seconds later. Everything else is already painted.
-    if (state.view === "plans" && state.snap) renderPlans();
+    if (state.view === "plans" && state.snap) {
+      renderPlans();
+      // A lease lapses while the tab is on another view — that is the point of a lease —
+      // so coming back has to re-open it rather than wait out two polls looking at
+      // "reading…" under a plan that was on screen a minute ago.
+      if (state.plan) pullPlanHistory();
+    }
   };
 });
 
@@ -180,7 +192,14 @@ async function load(fresh = false) {
   state.busy = true;
   $("#refresh").classList.add("is-busy");
   try {
-    const r = await fetch(`/api/snapshot${fresh ? "?fresh=1" : ""}`, { headers: { Accept: "application/json" } });
+    // The poll that draws the Plans tab is also what renews the lease on the open
+    // plan's history — the same bargain the watch view makes with `?watch=`, and the
+    // reason a closed tab, a backgrounded phone and a crashed browser all stop the most
+    // expensive read in the console the same way: by no longer asking. See history.py.
+    const lease = state.view === "plans" && state.plan
+      ? `plan=${encodeURIComponent(planRef())}` : "";
+    const q = [fresh ? "fresh=1" : "", lease].filter(Boolean).join("&");
+    const r = await fetch(`/api/snapshot${q ? `?${q}` : ""}`, { headers: { Accept: "application/json" } });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     state.snap = await r.json();
     render();
@@ -226,7 +245,7 @@ const loadingOf = (n) => panel(n).loading && panel(n).data == null;
 const anyLoading = () => Object.keys(state.snap?.panels || {}).some(loadingOf);
 
 /* ---------------- expandable detail ----------------
-   Seven lists on this page now open a row onto the rest of what the read already carried,
+   Nine lists on this page now open a row onto the rest of what the read already carried,
    and every one of them meets the same two problems.
 
    The 8s refresh replaces a panel's markup wholesale, so <details>, a class on a node,
@@ -3420,6 +3439,11 @@ const PLAN_FIELDS = [
   ["reason", "Why it closed"],
 ];
 const planKey = () => (state.plan ? key2(state.plan.rig, state.plan.id) : "");
+/** The same plan, named the way the SERVER names it — history.key(). Deliberately not
+    key2(): that one is an internal state key whose spelling nothing outside this file
+    depends on, and this one goes on the wire and into a payload's keys. Two names for
+    one thing is a bug waiting; two names for two things that only look alike is not. */
+const planRef = () => (state.plan ? `${state.plan.rig}/${state.plan.id}` : "");
 const planLabel = (k) => (PLAN_FIELDS.find(([f]) => f === k) || [k, k])[1];
 /** "a", "a and b", "a, b and c" — a sentence, because the beat below is one. */
 const listWords = (xs) => (xs.length < 2 ? xs.join("")
@@ -4211,6 +4235,11 @@ function plansDocHtml(m) {
     ? "Exactly as it is stored — markdown unrendered."
     : "Rendered from markdown. Open the source to check it."}</span>
       </div>
+      <!-- A signpost, not a summary. The history is below the whole plan, which is
+           where reference material belongs — but a plan runs to fourteen kilobytes and
+           nobody scrolls one to find out whether there is a retraction underneath it.
+           So the count is up here and the button goes there. -->
+      ${histLine()}
       <!-- The whole of the operator's loop, always live and the same block the Board's
            pane carries (beadActs): ask an agent to revise this, revise it yourself, or —
            on a console bound to this machine — approve it and put an agent on it. All of
@@ -4288,6 +4317,7 @@ function renderPlans() {
     pullPlan();
   }
   paintPlansDoc(m);
+  paintPlanHistory();
   if (!mine) $("#plans-form").innerHTML = "";
 }
 
@@ -4342,9 +4372,14 @@ function selectPlan(rig, id) {
   state.planChange = null;
   state.plan = { rig, id };
   state.planData = { key: key2(rig, id), loading: true };
+  state.planHist = null;
   state.planLanded = backlogLanded();
   renderPlans();
   pullPlan();
+  // A second fetch, and a second read entirely: the prose above is a dict lookup the
+  // backlog refresh already filled, the history below is a `bd` call that has to be
+  // asked for. See pullPlanHistory().
+  pullPlanHistory();
 }
 
 /** One plan's prose, and — from the second read onwards — what moved since the last one.
@@ -4395,6 +4430,337 @@ function dismissPlanChange() {
   $("#plans-doc .plan-title")?.focus();
 }
 
+/* ---- how the plan changed, and what was decided (gc-tmj) ----
+
+   THE PROBLEM THIS SOLVES IS NOT "SHOW A CHANGELOG". Everything above this point draws
+   a plan as it stands now, which is all the `backlog` read carries. So a principle
+   proposed on Tuesday and withdrawn on Wednesday appears nowhere at all — and six weeks
+   later the question is never "what does the plan say", it is "did we already consider
+   that, and why did we say no". An agent with no memory of a rejection re-proposes it,
+   which happened on a real bead the day this was written.
+
+   TWO LISTS, NOT ONE, because they are two different questions with two different
+   sources and the more valuable one is NOT the diff. Decisions come first for that
+   reason: a retraction is the thing somebody needs to find, and a version list cannot
+   show it — on the bead gc-tmj cites, the design field never changed at all and both
+   the proposal and the withdrawal are comments. See history.py for why comments are
+   where a decision lives.
+
+   ESCAPING: this is CHROME, not the document, so it is `esc()`ed `innerHTML` like the
+   eight other expandable lists on the page and unlike the markdown renderer above it. The
+   seam gc-cmk drew is the right one and this is on the other side of it: a diff line has
+   five fixed shapes and a comment body goes through the shared `prose()`, where a plan is
+   a several-hundred-line parser whose every future branch would have had to get escaping
+   right. Every interpolation below goes through `esc()`; a marker never reaches the page
+   as anything but one of two element names this file chose.
+
+   THE CLASSIFICATION IS A GUESS AND SAYS SO. A comment is prose; "this one is a
+   decision" is the console reading words. So every labelled row shows the words it was
+   labelled on, the pairing of a retraction to what it withdraws names the RULE it used
+   rather than asserting the fact, and nothing is hidden on the strength of either — a
+   comment the classifier made nothing of is still in the list. Same posture as
+   workLane(): the console may say what it thinks, and may never stop showing what the
+   store holds. */
+
+/* Every field a version can move, in reading order — the prose a plan is written in
+   first, then the short values that say who has it and where it got to. Labels come
+   from PLAN_FIELDS wherever the two overlap, so the diff and the document above it can
+   never call the same field two things. */
+const HIST_FIELDS = ["design", "acceptance", "desc", "notes", "reason",
+  "title", "status", "priority", "type", "assignee"];
+const HIST_LABELS = { title: "Title", status: "Status", priority: "Priority",
+  type: "Type", assignee: "Assignee" };
+const histLabel = (k) => HIST_LABELS[k] || planLabel(k);
+/* What a decision row is, in the reader's words rather than the classifier's. The
+   `hint` is what the chip means, said once above the list. */
+const DEC_KINDS = {
+  retracted: { label: "Retraction", cls: "bad", reads: "reads as a retraction" },
+  decision: { label: "Decision", cls: "warn", reads: "reads as a decision" },
+  approval: { label: "Approved here", cls: "ok",
+    reads: "is this console's own approval record" },
+  "approval-failed": { label: "Approval, nothing ran", cls: "bad",
+    reads: "is this console's record of an approval that never ran" },
+  note: { label: "Note", cls: "", reads: "" },
+};
+const decKind = (k) => DEC_KINDS[k] || { label: k, cls: "" };
+const histSorted = (keys) => HIST_FIELDS.filter((k) => keys.includes(k))
+  .concat(keys.filter((k) => !HIST_FIELDS.includes(k)));
+
+/** The open plan's history, out of whichever source has it. The snapshot is the steady
+    one — its own poll renews the lease — and the separate fetch below covers the first
+    few seconds of a lease that did not exist when the last snapshot was taken. */
+function planHistory() {
+  const k = planRef();
+  if (!k) return { state: "none" };
+  const p = panel("history");
+  const own = state.planHist && state.planHist.key === k ? state.planHist.panel : null;
+  const entry = ((p.data || {}).plans || {})[k]
+    || ((own && own.data ? own.data.plans : null) || {})[k];
+  if (entry) return { state: "ok", entry };
+  if (p.error) return { state: "error", error: p.error };
+  // No entry is not an error and not an empty history: it is a lease the scheduler has
+  // not answered yet. Everything else on this page distinguishes those three and so
+  // does this.
+  return { state: "waiting" };
+}
+
+/** A count of what is under the fold, for the line in the plan's header. Deliberately
+    small: it is a signpost, not a summary of the history. */
+function histSummary(h) {
+  if (h.state === "error") return { text: `The console could not read this plan's history: ${h.error}`, bad: true };
+  if (h.state !== "ok") return { text: "Reading this plan's history…" };
+  const e = h.entry;
+  if (e.error && !e.versions.length) return { text: `Its history could not be read: ${e.error}`, bad: true };
+  const revs = e.versions.filter((v) => !v.first).length;
+  const withdrawn = e.decisions.filter((d) => d.withdrawnBy).length;
+  const parts = [revs ? `Revised ${revs} time${revs === 1 ? "" : "s"}`
+    : "Not revised since it was filed"];
+  if (e.decisions.length) {
+    parts.push(`${e.decisions.length} thing${e.decisions.length === 1 ? "" : "s"} recorded against it`
+      + (withdrawn ? `, ${withdrawn} of them later withdrawn` : ""));
+  }
+  return { text: `${parts.join(" · ")}.` };
+}
+
+/** The signpost in the plan's header. A button rather than an anchor: it moves focus as
+    well as the page, so a keyboard reader arrives IN the history rather than somewhere
+    above it with the scroll position changed under them. */
+function histLine() {
+  const s = histSummary(planHistory());
+  return `<p class="plan-hist-line${s.bad ? " is-bad" : ""}">
+    <span>${esc(s.text)}</span>
+    <button type="button" class="btn small" data-hist-jump="1">Read the history</button>
+  </p>`;
+}
+
+/** One line of a diff. `<del>`/`<ins>` carry the meaning to a screen reader, the glyph
+    carries it to a reader who cannot see colour, and the colour is the third telling —
+    never the only one. */
+function diffLine(h) {
+  if (h[0] === "skip") {
+    return `<p class="dl dl-skip">${esc(h[1])} unchanged line${h[1] === 1 ? "" : "s"}</p>`;
+  }
+  if (h[0] === "same") {
+    return `<p class="dl dl-same"><span class="dl-m" aria-hidden="true"> </span><span
+      class="dl-t">${esc(h[1])}</span></p>`;
+  }
+  if (h[0] === "cut" || h[0] === "put") {
+    const tag = h[0] === "cut" ? "del" : "ins";
+    return `<p class="dl dl-${esc(h[0])}"><span class="dl-m" aria-hidden="true">${
+      h[0] === "cut" ? "−" : "+"}</span><${tag} class="dl-t">${esc(h[1])}</${tag}></p>`;
+  }
+  const words = (h[1] || []).map(([mark, text]) => (mark === "="
+    ? esc(text)
+    : `<${mark === "-" ? "del" : "ins"}>${esc(text)}</${mark === "-" ? "del" : "ins"}>`)).join("");
+  return `<p class="dl dl-edit"><span class="dl-m" aria-hidden="true">~</span><span
+    class="dl-t">${words}</span></p>`;
+}
+
+/** One field's change. Three shapes, because a field written for the first time and a
+    field reworded are different events and a single renderer for both would mark every
+    line of a new plan as an addition — see history._field_diff(). */
+function diffHtml(field, d) {
+  const label = histLabel(field);
+  if (d.kind === "value") {
+    return `<div class="hdiff">
+      <h5 class="hdiff-head">${esc(label)}</h5>
+      <p class="hdiff-value"><del>${esc(d.was || "— nothing —")}</del>
+        <span aria-hidden="true">→</span> <ins>${esc(d.now || "— nothing —")}</ins></p>
+    </div>`;
+  }
+  // The budget ran out before this revision (history.py _fit_versions). It is still a
+  // real revision and still says how much moved — what it cannot say is which words,
+  // and it says that rather than drawing an empty diff.
+  if (d.kind === "over") {
+    return `<div class="hdiff">
+      <h5 class="hdiff-head">${esc(label)} <span class="muted">+${esc(d.added)} −${
+  esc(d.removed)} lines</span></h5>
+      <p class="hdiff-note muted">The diff for this revision is further back than one
+        response carries, so it is not drawn: the field went from ${esc(d.wasLen)} to
+        ${esc(d.nowLen)} characters. Read it with
+        <code class="mono">bd history ${esc(state.plan.id)}</code>.</p>
+    </div>`;
+  }
+  if (d.kind === "new" || d.kind === "cleared") {
+    const gone = d.kind === "cleared";
+    return `<div class="hdiff">
+      <h5 class="hdiff-head">${esc(label)} <span class="muted">${
+  gone ? "cleared" : "written"} — ${esc(d.lines)} line${d.lines === 1 ? "" : "s"}, ${
+  esc(d.chars)} characters</span></h5>
+      <p class="hdiff-note muted">${gone
+    ? "What was there began:" : "It was not there before. It begins:"}</p>
+      ${d.lead ? `<div class="hdiff-lead">${d.lead.split("\n")
+    .map((ln) => `<p class="dl dl-same"><span class="dl-t">${esc(ln)}</span></p>`).join("")}</div>` : ""}
+    </div>`;
+  }
+  return `<div class="hdiff">
+    <h5 class="hdiff-head">${esc(label)} <span class="muted">+${esc(d.added)} −${esc(d.removed)} lines</span></h5>
+    <div class="hdiff-body">${(d.hunks || []).map(diffLine).join("")}</div>
+    ${d.dropped ? `<p class="hdiff-note muted">${esc(d.dropped)} further changed line${
+  d.dropped === 1 ? "" : "s"} are not drawn — read the whole field with
+      <code class="mono">bd show ${esc(state.plan.id)}</code>.</p>` : ""}
+  </div>`;
+}
+
+/** One version. The row says what moved and who moved it; the diff is under the fold,
+    because a plan revised five times is five rows and not five diffs. */
+/** Expansion keys carry the plan as well as the row, because `state.open` is one set
+    across the whole page and a version is identified by nothing but its timestamp —
+    without the plan in the key, opening a diff on one plan would open a row on the next
+    one that happened to have been committed in the same second. The timestamp itself is
+    the row's identity rather than its position: a new revision arrives at the TOP of
+    this list, and a key made of an index would slide every open row down one. */
+const histKey = (id) => `${planRef()}|${id}`;
+
+function versionRow(v, i) {
+  const id = histKey(v.at || `#${i}`);
+  if (v.first) {
+    const written = (v.written || []).map(histLabel);
+    const values = v.values || {};
+    return expandRow("plrev", id, {
+      cls: "hist-first",
+      main: `<span class="title wrap">Filed${written.length
+        ? ` with ${esc(listWords(written))} already written on it` : ""}</span>
+        <span class="sub"><span>${esc(v.by || "unknown")}</span>
+          <span>${esc(ago(v.at))}</span></span>`,
+      side: '<span class="badge">first</span>',
+      detail: detailGrid([["Filed", when(v.at)], ["By", v.by],
+        ...histSorted(Object.keys(values)).map((k) => [histLabel(k), values[k]])]),
+    });
+  }
+  const fields = histSorted(v.changed || []);
+  const diffs = v.diffs || {};
+  const moved = fields.reduce((n, k) => n + ((diffs[k] || {}).added || 0)
+    + ((diffs[k] || {}).removed || 0), 0);
+  return expandRow("plrev", id, {
+    main: `<span class="title wrap">${esc(listWords(fields.map(histLabel)))} changed</span>
+      <span class="sub"><span>${esc(v.by || "unknown")}</span>
+        <span>${esc(ago(v.at))}</span></span>`,
+    side: moved ? `<span class="badge">${esc(moved)} line${moved === 1 ? "" : "s"}</span>` : "",
+    detail: `<p class="hdiff-when muted">${esc(when(v.at))}</p>`
+      + fields.map((k) => diffHtml(k, diffs[k] || {})).join(""),
+  });
+}
+
+/** One entry of the decision record. The quote is the subtitle because that is how this
+    town writes a decision down — the operator's own words, in quotation marks, above
+    the reasoning — so it is the line that actually says what was decided. */
+function decisionRow(d) {
+  const k = decKind(d.kind);
+  const link = d.withdraws || d.withdrawnBy;
+  return expandRow("pldec", histKey(d.id || d.at), {
+    cls: `hist-dec hist-${esc(d.kind)}`,
+    main: `<span class="title wrap">${esc(d.head)}</span>
+      ${d.quote ? `<span class="hist-quote">“${esc(d.quote)}”</span>` : ""}
+      <span class="sub"><span>${esc(d.by || "unknown")}</span>
+        <span>${esc(ago(d.at))}</span>
+        ${d.signal && k.reads ? `<span>${esc(k.reads)} — it says
+          “${esc(d.signal)}”</span>` : ""}</span>`,
+    side: `<span class="badge ${esc(k.cls)}">${esc(k.label)}</span>`,
+    detail: `
+      ${d.withdraws ? `<p class="hist-link">Taken to withdraw the nearest earlier
+        decision by the same person: <strong>${esc(d.withdraws.head)}</strong>${
+  d.withdraws.quote ? ` — “${esc(d.withdraws.quote)}”` : ""}
+        <span class="muted">(${esc(ago(d.withdraws.at))})</span>. That pairing is the
+        console's, not the author's.</p>` : ""}
+      ${d.withdrawnBy ? `<p class="hist-link">Later withdrawn, or corrected, by
+        <strong>${esc(d.withdrawnBy.head)}</strong>${
+  d.withdrawnBy.quote ? ` — “${esc(d.withdrawnBy.quote)}”` : ""}
+        <span class="muted">(${esc(ago(d.withdrawnBy.at))})</span>.</p>` : ""}
+      ${detailGrid([["Written", when(d.at)], ["By", d.by]])}
+      ${prose("What it says", d.text)}
+      ${d.folded ? `<p class="hdiff-note muted">The text of this one is further back than
+        one response carries. Read it with
+        <code class="mono">bd comments ${esc(state.plan.id)}</code>.</p>` : ""}
+      ${d.clipped ? `<p class="hdiff-note muted">Longer than the console carries — read
+        the rest with <code class="mono">bd comments ${esc(state.plan.id)}</code>.</p>` : ""}`,
+  });
+}
+
+function planHistoryHtml() {
+  if (!state.plan) return "";
+  const h = planHistory();
+  const head = `<h2 class="section-head" id="plans-hist-head" tabindex="-1">How this
+    plan changed</h2>`;
+  if (h.state === "waiting") {
+    return head + '<div class="pane-wait">reading this plan\'s history…</div>';
+  }
+  if (h.state === "error") return head + `<div class="error-note">${esc(h.error)}</div>`;
+  const e = h.entry;
+  const dec = e.decisions || [];
+  const vers = e.versions || [];
+  // "Nothing has changed since it was filed" is said in words rather than left to be
+  // inferred from a list with one row in it: a plan that was filed and never touched is
+  // the ordinary case, and it must not read as a list that failed to load (gc-tmj).
+  return head + `
+    <p class="hist-note muted">Two records, and they answer different questions. What was
+      DECIDED is read out of the bead's comments, which nothing rewrites; what CHANGED is
+      read out of the database's own version history. A plan can have one without the
+      other.</p>
+    ${e.decisionsError ? `<div class="error-note">The decisions could not be read:
+      ${esc(e.decisionsError)}</div>` : ""}
+    <h3 class="hist-sub">Decisions <span class="muted">${esc(dec.length)}</span></h3>
+    <p class="hist-note muted">Every comment on this bead, newest first — none are held
+      back. The labels are the console reading the words in them, and each row shows the
+      word it read, so a label you disagree with can be seen for what it is.</p>
+    ${dec.length ? `<div class="stack">${dec.map(decisionRow).join("")}</div>`
+    : empty(e.decisionsError
+      ? "The console has nothing to show here because that read failed — this is not an "
+        + "empty record."
+      : "Nothing has been recorded against this plan: no decision, no correction, no "
+        + "approval.")}
+    ${e.decisionsDropped ? `<p class="hist-note muted">${esc(e.decisionsDropped)} older
+      entries are not drawn.</p>` : ""}
+
+    <h3 class="hist-sub">Revisions <span class="muted">${esc(vers.length)}</span></h3>
+    ${e.error ? `<div class="error-note">The versions could not be read: ${esc(e.error)}</div>` : ""}
+    ${vers.length === 1 && vers[0].first ? `<p class="hist-note muted">Nothing on this
+      bead has changed since it was filed — this is the whole record, not a short one.</p>` : ""}
+    ${vers.length ? `<div class="stack">${vers.map(versionRow).join("")}</div>`
+    : (e.error ? "" : empty("No version of this plan is on record."))}
+    ${e.truncated ? `<p class="hist-note muted">Read back ${esc(e.commits)} commits of
+      this rig's database, which is as far as the console goes. Anything this plan did
+      before that is NOT in the list above — a busy rig commits far more often than any
+      one bead changes, so this is a limit on the reading, not the age of the plan.</p>`
+    : ""}
+    ${e.dropped ? `<p class="hist-note muted">${esc(e.dropped)} older versions are not
+      drawn.</p>` : ""}`;
+}
+
+/** Painted on its own, and keeping the keyboard's place: these rows are expanders, they
+    are rebuilt by the 8s poll, and the button under somebody's finger is a different
+    element afterwards. paint() is the shared answer to exactly that. */
+function paintPlanHistory() {
+  paint("#plans-history", planHistoryHtml());
+}
+
+/** The lease, opened the moment a plan is picked rather than on the next poll. The
+    steady renewal rides the snapshot (see load()); this exists because a lease that did
+    not exist when the last snapshot was taken has nothing in that snapshot, and eight
+    seconds of "reading…" under a plan somebody just chose is a spinner rather than a
+    feature. The retries are the same shape as the Refresh button's: marking a read due
+    does not make it land, so ask again shortly afterwards. */
+async function pullPlanHistory(tries = 3) {
+  const k = planRef();
+  if (!k) return;
+  try {
+    const r = await fetch(`/api/panel/history?plan=${encodeURIComponent(k)}`,
+      { headers: { Accept: "application/json" } });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const p = await r.json();
+    if (planRef() !== k) return;                 // switched or closed mid-flight
+    state.planHist = { key: k, panel: p };
+    paintPlanHistory();
+    if (!((p.data || {}).plans || {})[k] && tries > 1) {
+      setTimeout(() => pullPlanHistory(tries - 1), 1600);
+    }
+  } catch (e) {
+    if (planRef() !== k) return;
+    state.planHist = { key: k, panel: { error: e.message } };
+    paintPlanHistory();
+  }
+}
+
 $("#plans-q").oninput = (e) => { state.plansq = e.target.value.toLowerCase(); renderPlans(); };
 
 // One delegated listener over the tab, for the same reason the Board has one: the index
@@ -4420,6 +4786,19 @@ $("#view-plans").addEventListener("click", (ev) => {
     // half way through writing feedback on is exactly when this button gets pressed.
     state.planRaw = !state.planRaw;
     return void paintPlansDoc();
+  }
+  if (ev.target.closest("[data-hist-jump]")) {
+    const head = $("#plans-hist-head");
+    head?.scrollIntoView({ block: "start" });
+    return void head?.focus();
+  }
+  // The history's expanders. Same set and same keys as every other expandable list on
+  // the page (see "expandable detail"), repainted on their own so opening a diff does
+  // not rebuild the plan above it.
+  const exp = ev.target.closest("[data-open]");
+  if (exp) {
+    if (!state.open.delete(exp.dataset.open)) state.open.add(exp.dataset.open);
+    return void paintPlanHistory();
   }
   const clash = ev.target.closest("[data-clash]");
   if (clash) return void resolveClash(clash.dataset.clash, Number(clash.dataset.clashI));

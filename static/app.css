@@ -1188,6 +1188,100 @@ h6.pl-h { font-size: 13px; font-weight: 650; letter-spacing: 0; color: var(--mut
    a way to read one — and it is not a way to revise one either (gc-m2f). Only the field
    the loop is about, only on this surface, and still resizable from either end. */
 .plans-form textarea[data-edit="design"] { min-height: 20rem; }
+/* ---------- how the plan changed, and what was decided (gc-tmj) ----------
+   Below the plan and below the form, because it is reference material and the form is
+   the act that follows reading. The signpost that gets a reader here lives in the plan's
+   header (`.plan-hist-line`), so nobody has to scroll a long plan to find out whether
+   there is a retraction underneath it. */
+.plan-hist-line {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  margin-top: 12px; font-size: 12.5px; line-height: 1.5; color: var(--muted);
+}
+/* A failed read is said in the text colour, not in the muted one it sits beside: "the
+   console could not read this" is not small print. */
+.plan-hist-line.is-bad { color: var(--text); }
+.plans-history:not(:empty) { margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--border); }
+.plans-history .section-head { font-size: 15px; }
+.plans-history .section-head:focus-visible { outline: 2px solid var(--blue); outline-offset: 4px; }
+.hist-note { margin-top: 6px; font-size: 12px; line-height: 1.5; max-width: 74ch; }
+.hist-sub {
+  margin-top: 20px; font-size: 11.5px; font-weight: 650; text-transform: uppercase;
+  letter-spacing: .07em; color: var(--muted);
+}
+.hist-note + .stack, .hist-note + .empty { margin-top: 10px; }
+.hist-sub + .stack { margin-top: 10px; }
+/* The operator's own words, which is how a decision is written down here — see
+   decisionRow(). Set apart from the headline above it rather than merged into the
+   sub-line, because it is the sentence that actually says what was decided. */
+.hist-quote {
+  display: block; margin-top: 3px; font-size: 13px; line-height: 1.5;
+  color: var(--text); font-style: italic; overflow-wrap: anywhere;
+}
+/* The pairing of a retraction to what it withdrew. It is the console's guess and the
+   text says so, so it is drawn as a note rather than as a fact in a badge. */
+.hist-link {
+  margin-bottom: 10px; padding: 8px 10px; border-radius: var(--radius-sm);
+  background: var(--surface-2); border: 1px solid var(--border-soft);
+  font-size: 12.5px; line-height: 1.5;
+}
+/* A decision's headline is the comment's first line, truncated server-side at 160
+   characters. Its recovery path is the row itself — the whole comment is under the
+   fold, in a `.prose-box` — which is the first of the three shapes CLAUDE.md names.
+   Nothing here is truncated by CSS, so nothing here needs a second one. */
+.hist-dec .row-main { min-width: 0; }
+/* One field's change. */
+.hdiff { margin-top: 14px; }
+.hdiff:first-of-type { margin-top: 4px; }
+.hdiff-head { font-size: 12.5px; font-weight: 650; }
+.hdiff-head .muted { font-weight: 400; font-variant-numeric: tabular-nums; }
+.hdiff-when { font-size: 12px; margin-bottom: 6px; }
+.hdiff-note { margin-top: 6px; font-size: 12px; line-height: 1.5; max-width: 74ch; }
+.hdiff-body, .hdiff-lead {
+  margin-top: 6px; padding: 8px 4px;
+  background: var(--surface-2); border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+}
+.hdiff-value { margin-top: 6px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+/* A diff line WRAPS rather than scrolling. This is prose: a plan hard-wrapped at some
+   agent's terminal width is exactly the thing `.prose-box` got wrong, and a diff of it
+   that needed a sideways scroll would need a recovery path as well. Nothing here clips,
+   so nothing here needs one. */
+.dl {
+  display: flex; gap: 8px; padding: 1px 6px; font-size: 13px; line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.dl-t { flex: 1; min-width: 0; }
+.dl-m {
+  flex: none; width: 1em; text-align: center; font-family: var(--mono);
+  font-size: 12px; color: var(--faint);
+}
+.dl-same { color: var(--muted); }
+/* Removed and added. THREE tellings, never one: the glyph in the gutter, the <del>/<ins>
+   the markup is actually made of — which is what a screen reader announces — and the
+   colour. Colour is the last of the three and carries nothing on its own. */
+.dl-cut { background: color-mix(in srgb, var(--red) 10%, transparent); }
+.dl-put { background: color-mix(in srgb, var(--green) 12%, transparent); }
+.dl-cut .dl-m { color: var(--red); }
+.dl-put .dl-m { color: var(--green); }
+.dl-edit .dl-m { color: var(--accent); }
+.dl del, .hdiff-value del {
+  text-decoration: line-through; text-decoration-thickness: 1px;
+  color: var(--text); background: color-mix(in srgb, var(--red) 18%, transparent);
+  border-radius: 3px; padding: 0 2px;
+}
+.dl ins, .hdiff-value ins {
+  text-decoration: none; color: var(--text);
+  background: color-mix(in srgb, var(--green) 20%, transparent);
+  border-radius: 3px; padding: 0 2px;
+}
+.dl-cut del, .dl-put ins { background: none; padding: 0; }
+.dl-cut del { text-decoration: none; }
+/* What was passed over. Set in the gutter's own colour so it reads as a mark on the
+   diff rather than as a line of the document. */
+.dl-skip {
+  color: var(--faint); font-size: 11.5px; font-style: italic; padding: 4px 6px 4px 21px;
+}
+
 /* Said to a screen reader, shown to nobody: the announcement region for a plan that
    changed under its reader. The words are on the page too, in `.plan-beat`. */
 .sr-only {

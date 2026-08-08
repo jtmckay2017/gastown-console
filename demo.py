@@ -6,6 +6,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 import graph
+import history
 import queued
 
 
@@ -397,6 +398,296 @@ OPEN QUESTIONS
     return {r["rig"]: {b["id"]: written.get(r["rig"], {}).get(b["id"], {})
                        for b in r["beads"]}
             for r in backlog_block["rigs"]}
+
+
+def _first(by, written, values, **ago):
+    """The version a bead was filed as. `written` is which prose fields already had
+    something in them; `values` is everything short, spelled as strings the way
+    history._fields() spells them."""
+    return {"at": _ago(**ago), "by": by, "first": True, "changed": [],
+            "written": written, "values": values}
+
+
+def _rev(by, diffs, **ago):
+    return {"at": _ago(**ago), "by": by, "first": False,
+            "changed": list(diffs), "diffs": diffs}
+
+
+def _prose_diff(was, now):
+    """A revision to a prose field, run through the REAL differ rather than written out
+    by hand — the same bargain _backlog_rig() makes with graph.build(). A fixture that
+    carried a hand-typed diff would let the hunk shapes drift out from under the
+    renderer, which is the one thing --demo exists to catch."""
+    return history._field_diff("design", was, now)
+
+
+def _decisions(rows):
+    """The decision record, built by running history's own classifier over comments
+    written the way this town writes them. Same bargain again: the kinds, the quoted
+    phrase and the pairing of a retraction to what it withdraws are all DERIVED here, so
+    a change to that judgement shows up in the demo instead of hiding behind a fixture
+    that agrees with the old version of it."""
+    return history._decisions([
+        {"id": f"c-{i:03d}", "author": author, "created_at": _ago(**ago), "text": text}
+        for i, (author, text, ago) in enumerate(rows)])
+
+
+def _history():
+    """The `history` read, seeded. What each plan looked like at each revision, and the
+    decisions recorded against it — see history.py.
+
+    THE SHAPE IS NOT QUITE THE LIVE ONE, on purpose. Live, this panel holds only the
+    plans somebody currently has open — at most history.MAX_PLANS of them — because a
+    `bd history` per plan in town is unaffordable on a cadence. There is no scheduler in
+    demo and nothing to renew a lease, so every plan is seeded instead and the tab can
+    be explored. One is deliberately left out (mobile_app's ma-9), because "the console
+    has not read this one yet" is a real state a live reader sees for a second after
+    picking a plan, and it needs to be reachable here too.
+
+    Five cases are load-bearing:
+
+      town/hq-51c        the showcase, and what the tab opens on: filed, revised four
+                         times, and carrying a decision that was PROPOSED AND THEN
+                         WITHDRAWN — which is the whole argument of gc-tmj, and the
+                         thing the version list alone cannot show.
+      web_platform/wp-120  a plan the console itself approved and dispatched, so the
+                         audit record dispatch.py writes appears as its own kind rather
+                         than as somebody's prose.
+      web_platform/wp-122  NOTHING has happened to it since it was filed. It has to
+                         render as a plan with a beginning and no revisions, not as an
+                         error and not as a blank.
+      billing_api/ba-30  read against the cap: a rig busy enough that `bd history` ran
+                         out of commits before it ran out of bead, which the page has to
+                         say rather than draw as a plan that was never revised.
+      web_platform/wp-98  half of it failed. The versions came back and the comments did
+                         not, and the page has to show the half it has.
+      billing_api/ba-34  a sentence REWORDED rather than added to, which is the case the
+                         word-level diff exists for. gc-cmk's markdown plan, so the two
+                         renderers are checked on one bead.
+    """
+    freeze_was = (
+        "Three rigs want to cut a release in the same week and two of them share a\n"
+        "dependency. Freeze order matters, and we have never written one down.")
+    freeze_now = (
+        "Three rigs want to cut a release in the same week and two of them share a\n"
+        "dependency. Freeze order matters, and nobody has written one down.\n\n"
+        "The shared dependency is the pricing table. billing_api reads it, web_platform\n"
+        "caches it, and mobile_app ships a copy compiled in.")
+    accept_was = (
+        "A written order of freeze, agreed by each rig's witness, with the shared\n"
+        "dependency named explicitly.")
+    accept_now = (
+        "A written order of freeze, agreed by each rig's witness, with the shared\n"
+        "dependency named explicitly and a named owner for it.\n"
+        "Every rig's witness has acknowledged the order in writing before any freeze\n"
+        "begins.")
+    return {"plans": {
+        "town/hq-51c": {
+            "rig": "town", "id": "hq-51c", "commits": 214, "truncated": False,
+            "error": None, "decisionsError": None,
+            "versions": [
+                _rev("mayor", {"status": {"kind": "value", "was": "open",
+                                          "now": "in_progress"},
+                               "assignee": {"kind": "value", "was": "", "now": "mayor/"}},
+                     minutes=3),
+                _rev("mayor", {"acceptance": _prose_diff(accept_was, accept_now)},
+                     minutes=41),
+                _rev("web_platform/witness",
+                     {"desc": _prose_diff(freeze_was, freeze_now)}, hours=6),
+                _rev("mayor", {"acceptance": history._field_diff(
+                    "acceptance", "", accept_was)}, hours=20),
+                _first("mayor", ["desc"],
+                       {"title": "Draft the cross-rig freeze plan for the release",
+                        "status": "open", "priority": "1", "type": "feature"}, days=2),
+            ],
+            "decisions": _decisions([
+                ("mayor",
+                 "FREEZE ORDER — billing_api first, then web_platform, then mobile_app.\n\n"
+                 "billing_api owns the pricing table, so it has to be still before "
+                 "anybody who reads it can be. web_platform caches it per connection and "
+                 "invalidates on the table's own version column, so it can freeze the "
+                 "moment billing_api has. mobile_app compiles a copy in and cannot move "
+                 "at all once it has built, so it goes last.\n\n"
+                 "REJECTED: freezing all three at once. It reads as fairer and it is the "
+                 "thing we did in March, when web_platform spent two days holding a "
+                 "release for a pricing change it had already cached.",
+                 {"hours": 19}),
+                ("web_platform/witness",
+                 "Agreed on the order. One condition: web_platform's freeze starts when "
+                 "billing_api's tag is pushed, not when its freeze is declared. We have "
+                 "twice frozen against a declaration that then moved.",
+                 {"hours": 5}),
+                ("mayor",
+                 "CORRECTION — I wrote that mobile_app 'cannot move at all once it has "
+                 "built, so it goes last', and I am withdrawing that reasoning. It is "
+                 "not that mobile_app cannot move; it is that moving costs it a store "
+                 "review. The order is unchanged and the argument for it is not: if a "
+                 "cheap rebuild ever appears, this stops being a reason and nobody "
+                 "should have to re-derive that from a sentence that says 'cannot'.",
+                 {"minutes": 52}),
+            ]),
+        },
+        "town/hq-33p": {
+            "rig": "town", "id": "hq-33p", "commits": 188, "truncated": False,
+            "error": None, "decisionsError": None,
+            "versions": [
+                _rev("mayor", {"status": {"kind": "value", "was": "in_progress",
+                                          "now": "closed"},
+                               "reason": history._field_diff(
+                                   "reason", "",
+                                   "Fixed in gt 0.9.4 — the retry loop was re-sending "
+                                   "the notification instead of the escalation.")},
+                     days=2),
+                _first("mayor", ["design"],
+                       {"title": "Escalations were mailed twice on every retry",
+                        "status": "open", "priority": "1", "type": "bug"}, days=6),
+            ],
+            "decisions": _decisions([
+                ("deacon/",
+                 "Confirmed against the patrol log: 41 duplicate notifications, 0 "
+                 "escalations delivered, over four days.",
+                 {"days": 5}),
+            ]),
+        },
+        "web_platform/wp-110": {
+            "rig": "web_platform", "id": "wp-110", "commits": 402, "truncated": False,
+            "error": None, "decisionsError": None,
+            "versions": [
+                _rev("web_platform/witness", {"desc": _prose_diff(
+                    "Six button variants, four of them one-offs. Consolidate to two.",
+                    "Six button variants, four of them one-offs. Consolidate to two:\n"
+                    "primary and quiet. Migrate screen by screen rather than in one\n"
+                    "sweep, so any regression is traceable to a single screen.")},
+                    hours=9),
+                _first("mayor", ["desc"],
+                       {"title": "Design system: consolidate 6 button variants into 2",
+                        "status": "open", "priority": "2", "type": "epic"}, days=8),
+            ],
+            "decisions": _decisions([
+                ("web_platform/witness",
+                 "DECIDED: screen by screen, not one sweep. A single sweep is one review "
+                 "nobody can read and one bisect nobody can run. Nineteen children is "
+                 "the cost and it is the right cost.",
+                 {"days": 7}),
+            ]),
+        },
+        "web_platform/wp-120": {
+            "rig": "web_platform", "id": "wp-120", "commits": 402, "truncated": False,
+            "error": None, "decisionsError": None,
+            "versions": [
+                _rev("web_platform/witness",
+                     {"status": {"kind": "value", "was": "open", "now": "hooked"},
+                      "assignee": {"kind": "value", "was": "",
+                                   "now": "web_platform/polecats/Toast"}}, minutes=6),
+                _rev("mayor", {"design": _prose_diff(
+                    "Rotate the session cookie whenever the user's privileges change.\n"
+                    "Do it in the privilege-change handler.",
+                    "Rotate the session cookie whenever the user's privileges change.\n"
+                    "Do it in the session layer, not in the privilege-change handler:\n"
+                    "there are three call sites that change privileges and only one of\n"
+                    "them goes through that handler.")}, hours=3),
+                _first("mayor", ["design", "acceptance"],
+                       {"title": "Rotate the session cookie on privilege change",
+                        "status": "open", "priority": "1", "type": "bug"}, days=1),
+            ],
+            "decisions": _decisions([
+                ("mayor",
+                 "Rotating in the handler was the obvious place and it is wrong — two of "
+                 "the three privilege paths bypass it. Chose the session layer instead.",
+                 {"hours": 3}),
+                ("gastown-console",
+                 "APPROVED FOR DISPATCH by 127.0.0.1 — approval 1 of wp-120 to "
+                 "web_platform/polecats/Toast.\n"
+                 "sha256 of everything pinned: 7f3c1a9e…\n"
+                 "The plan as it stood on screen is recorded below this line.",
+                 {"minutes": 7}),
+            ]),
+        },
+        # Filed and untouched. The page has to say that in words rather than draw an
+        # empty box — gc-tmj's fourth acceptance criterion.
+        "web_platform/wp-122": {
+            "rig": "web_platform", "id": "wp-122", "commits": 402, "truncated": False,
+            "error": None, "decisionsError": None,
+            "versions": [
+                _first("mayor", ["design"],
+                       {"title": "Checkout retry needs the new idempotency key",
+                        "status": "blocked", "priority": "2", "type": "task"}, hours=4),
+            ],
+            "decisions": [],
+        },
+        # The versions came back; the comments did not. Half an answer, drawn as half an
+        # answer — see refresh() for the same bargain one level up.
+        "web_platform/wp-98": {
+            "rig": "web_platform", "id": "wp-98", "commits": 402, "truncated": False,
+            "error": None,
+            "decisionsError": "bd: timed out after 20s",
+            "versions": [
+                _rev("web_platform/Nux",
+                     {"status": {"kind": "value", "was": "in_progress", "now": "closed"},
+                      "reason": history._field_diff("reason", "", "Merged in #479.")},
+                     hours=3),
+                _first("mayor", ["design"],
+                       {"title": "Cache the pricing table per request",
+                        "status": "open", "priority": "2", "type": "task"}, days=4),
+            ],
+            "decisions": [],
+        },
+        # gc-cmk's markdown plan, carrying gc-tmj's other real shape: a decision that is
+        # not a correction of anybody, and a revision that REWORDED a sentence rather
+        # than adding one — which is the case the word-level diff exists for, and the one
+        # a fixture of pure additions would never exercise.
+        "billing_api/ba-34": {
+            "rig": "billing_api", "id": "ba-34", "commits": history.MAX_COMMITS,
+            "truncated": True, "error": None, "decisionsError": None,
+            "versions": [
+                _rev("billing_api/witness", {"design": _prose_diff(
+                    "## Backoff\n\nRetry on 5xx and on a timeout. Wait 1s, then 4s, then 16s,\n"
+                    "and give up after the third try.\n\n"
+                    "The retry queue is per endpoint.",
+                    "## Backoff\n\nRetry on 5xx and on a timeout, but never on a 4xx. Wait 1s, "
+                    "then 4s, then 16s,\nand give up after the fourth try.\n\n"
+                    "The retry queue is per endpoint, and per customer within it.")},
+                    hours=2),
+                _first("mayor", ["design", "acceptance"],
+                       {"title": "Retry webhook deliveries with exponential backoff",
+                        "status": "open", "priority": "2", "type": "feature"}, days=3),
+            ],
+            "decisions": _decisions([
+                ("billing_api/witness",
+                 "Not retrying 4xx. A 400 from a customer's endpoint is their bug and "
+                 "sixteen seconds of backoff will not fix it; retrying just multiplies "
+                 "the noise in their log. Chose to fail fast and surface it instead.",
+                 {"hours": 2}),
+            ]),
+        },
+        # Read against the cap. billing_api commits often enough that `bd history` ran
+        # out of budget before it ran out of bead, so the oldest versions are simply not
+        # in hand — which the page says, rather than drawing a plan that began here.
+        "billing_api/ba-30": {
+            "rig": "billing_api", "id": "ba-30",
+            "commits": history.MAX_COMMITS, "truncated": True,
+            "error": None, "decisionsError": None,
+            "versions": [
+                _rev("billing_api/witness", {"acceptance": _prose_diff(
+                    "The three reported discrepancies reconcile to zero.",
+                    "The three reported discrepancies reconcile to zero, and the "
+                    "rounding rule is\nwritten down where the ledger can be checked "
+                    "against it.")}, hours=1),
+                _rev("mayor", {"desc": _prose_diff(
+                    "Three separate reports of totals drifting by a cent, all of them "
+                    "on refunds\nsplit across two payment methods.",
+                    "Three separate reports of totals drifting by a cent, all of them "
+                    "on refunds\nsplit across two payment methods. Treat the rounding "
+                    "rule as the\ndeliverable, not each symptom.")}, hours=14),
+            ],
+            "decisions": _decisions([
+                ("mayor",
+                 "The rounding rule is the deliverable. We have closed two of these one "
+                 "symptom at a time and both came back.",
+                 {"hours": 14}),
+            ]),
+        },
+    }}
 
 
 def _queue(status, backlog):
@@ -845,6 +1136,10 @@ def fixtures():
         "panes": panes,
         "watch": watch,
         "backlog": backlog,
+        # How each plan got to be what it says, and what was decided on the way. Keyed
+        # "<rig>/<id>" exactly as history.key() spells it. See _history() for what this
+        # fixture is and is not the same shape as, live.
+        "history": _history(),
         # Built last of the panels because it reads two of the others — see _queue().
         "queue": _queue(status, backlog),
         # Every list below arrives deliberately out of order — the console sorts each one
