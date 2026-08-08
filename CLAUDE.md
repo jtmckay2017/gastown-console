@@ -359,6 +359,23 @@ Other things not to erode:
   readable without a mouse — so `_txt()` escapes quotes as well as angle brackets. Read the
   note at the top of that file before adding to it. SVG text is an injection surface exactly
   like HTML is, and a second such exception should be argued for rather than assumed.
+- **The Plans tab's markdown renderer goes the other way, and that is the model to copy for
+  anything this rich** (gc-cmk). A plan is not a field value with an angle bracket in it — it
+  is a whole document an *agent* wrote, rendered into the page that carries `bead-edit`,
+  `mail` and `dispatch`. `esc()` would have worked; it would also have meant every future
+  branch of a several-hundred-line renderer getting escaping right, forever. So
+  `planBlocks()` parses to a **structure** and `planNodes()` builds **DOM nodes** —
+  `createElement` for elements this console named, `createTextNode` for everything the plan
+  said — and no string of markup is ever assembled, so there is no context in which a `<`
+  could be parsed as a tag. Three rules hold it up and none is optional: `PL_TAGS`/`PL_ATTRS`
+  are a closed allowlist and `pel()` **throws** on anything else; there is no raw-HTML
+  passthrough and markdown's inline-HTML rule is deliberately not implemented; and `href` is
+  http, https or mailto only (`planHref()`), with a refused link drawn as the author's own
+  source text so the refusal is *visible* rather than a silently dead link. The tab's own
+  chrome is still `innerHTML` and still `esc()`ed — `paintPlansDoc()` writes that first and
+  appends the plan as nodes afterwards, which is the seam. The **source toggle** is part of
+  the same argument rather than a convenience: a renderer interprets somebody else's writing,
+  so the unrendered text is always one press away.
 - `_file()` refuses paths that escape `static/`.
 
 ## Layout
@@ -383,9 +400,13 @@ The **Plans tab** is the one view that is a document rather than a panel. It dra
 `backlog` panel and the same `GET /api/bead` the Board's pane does, and opens the same
 forms — all of them, approval included (gc-d6t); what it adds is a measure a
 three-thousand-character plan can be read at, a renderer for the structure inside it, and a
-beat that says when an agent revised it mid-read (gc-e71). Diagrams in a plan are
-deliberately still out of scope — every renderer for one is a dependency, and that is a
-decision the operator has not made.
+beat that says when an agent revised it mid-read (gc-e71). Since gc-cmk that renderer is
+**markdown** — enough of it for an engineering document and no more: headings, emphasis,
+inline code, fenced blocks that keep their language, nested lists, tables, blockquotes,
+rules and links. Not in scope, and not by omission: HTML passthrough, footnotes, task
+lists and remote images. Diagrams in a plan are still out of scope for now — every
+renderer for one is a dependency (gc-8v0 is the bead that argues that case, and it depends
+on a fence keeping its info string, which is why `data-lang` is on the `<code>`).
 
 **It opens on the plans that are not closed, and that default is the feature** (gc-6z8). A
 town finishes most of what it plans — nineteen plans, two of them live, the first time this
@@ -405,7 +426,7 @@ be done to a bead — edit it, link it, mail an agent about it, approve it and s
 one block (`beadActs()`) drawn identically here and on the Board's pane, so neither tab can
 quietly grow a capability the other one lacks. `HOSTS[…].acts` is the only difference and it
 is only the wording.
-| `static/app.js` | Fetch, state, and all rendering. Vanilla JS, no framework. Seven lists drill a row down into the rest of what its read already carried; the shared half of that is the "expandable detail" section near the top — `state.open`, `expandRow()`, `detailGrid()`, `prose()`, `paint()`, `expander()`. Expansion keys are namespaced per panel, because one flat set would let a mail id and a rig name mean the same row. It also carries the console's **one renderer** — `planBlocks()`/`planHtml()` in the "plans" section, which turns an agent's `design` field into headings, lists and preformatted blocks. It is hand-rolled and stays hand-rolled (a markdown dependency breaks constraint 1) and it stays on the *client* (a second server-side markup generator is what `graph.py`'s header asks not to have). It escapes every string before it adds a tag, and the only inline rule runs on the escaped text. |
+| `static/app.js` | Fetch, state, and all rendering. Vanilla JS, no framework. Seven lists drill a row down into the rest of what its read already carried; the shared half of that is the "expandable detail" section near the top — `state.open`, `expandRow()`, `detailGrid()`, `prose()`, `paint()`, `expander()`. Expansion keys are namespaced per panel, because one flat set would let a mail id and a rig name mean the same row. It also carries the console's **one renderer** — `planBlocks()`/`planNodes()` in the "plans" section, which turns an agent's `design` field into a document: markdown headings, emphasis, links, tables, blockquotes, rules, nested lists and fenced code that keeps its language, plus the caps headings and hanging-indent numbered states this town's agents were writing first. It is hand-rolled and stays hand-rolled (a markdown dependency breaks constraint 1) and it stays on the *client* (a second server-side markup generator is what `graph.py`'s header asks not to have). **It builds DOM nodes and never a string of markup** — see the next section. |
 | `static/app.css` | Themes via `:root` custom properties + `:root[data-theme="light"]`. |
 | `start.sh` | Restart helper; `--lan` binds `0.0.0.0` and prints a tokenized URL. |
 
@@ -437,6 +458,14 @@ Two rules follow from that:
   "nothing written down" and not "not carried".
 - **Fixtures must match the real shape of `gt --json` output.** If you change what a renderer
   expects, change `demo.py` in the same commit.
+- **Two prose fixtures are the plan renderer's test suite, and neither is decoration.**
+  `ba-30` is the shape agents were writing before markdown — caps headings, numbered states
+  with hanging indents, a fenced fragment — and it is what catches a markdown change that
+  quietly breaks an existing plan. `ba-34` is the markdown one, and its last section is the
+  **security** case: it quotes `<script>alert(1)</script>` and a `javascript:` link, both of
+  which must arrive on the page as visible text. Open the Plans tab in `--demo` and read
+  that section after touching anything in the renderer. A page that can dispatch work has
+  no business taking that check on trust, and the fixture is the only place it lives.
 
 When you do have a town, check a change against real `gt` output too — demo fixtures are the
 happy path, and the real CLI is messier than they suggest.
