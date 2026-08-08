@@ -70,6 +70,19 @@ function when(ts) {
   return t === null ? "" : new Date(t).toLocaleString();
 }
 
+/** The clock time alone, for something that happened while the page was open — the day
+    is not in question, so it would only be noise.
+
+    It is deliberately NOT ago(). This spelling is used inside a live region (the note a
+    write leaves behind, see writeNote), and that region is rebuilt on every 8s repaint:
+    a relative time would change its own text four hundred times an hour and a screen
+    reader would announce every one of them. A clock time is written once and stays
+    written, which is what a note saying "this landed" wants to be anyway. */
+function clock(ts) {
+  const t = stamp(ts);
+  return t === null ? "" : new Date(t).toLocaleTimeString();
+}
+
 const state = {
   snap: null, view: "overview", q: "", source: "all", prio: "all", busy: false,
   // Agents tab: which rows are expanded, keyed by agent address. Lives here rather
@@ -101,8 +114,10 @@ const state = {
   // agent about one — or null while the pane is only being read. One at a time, because
   // the pane is one room and two half-filled forms in it is two chances to lose
   // somebody's writing. While it is set the pane is NOT repainted by the 8s poll: see
-  // paintPane. `paneNote` is what the last write said, shown once the form has closed.
-  form: null, paneNote: "", paneBad: false,
+  // paintPane. `paneNote` is what the last write said, shown once the form has closed,
+  // and `paneAt` is when the store says it landed — a note that says only "saved design"
+  // says the same thing after the second save as after the first (gc-m2f).
+  form: null, paneNote: "", paneBad: false, paneAt: "",
   // The Plans tab. Its own filters again, and its own selection — the Board's pane
   // and this view read one bead each and they are not the same bead: opening a card to
   // check what is blocking it must not move what somebody is reading a plan in.
@@ -114,7 +129,7 @@ const state = {
   // is what it says about that. See renderPlans().
   plansq: "", plansRig: "all", plansStatus: "active",
   plan: null, planData: null, planLanded: null, planChange: null,
-  planNote: "", planBad: false,
+  planNote: "", planBad: false, planAt: "",
   // The map's last markup. The pictures are the biggest subtree on the page and they
   // scroll inside their own boxes, so they are only rewritten when they change — see
   // renderMap.
@@ -2279,6 +2294,24 @@ function paneProse(key) {
   return blocks.map(([k, v]) => prose(k, v)).join("");
 }
 
+/** What the last write said, and when the store says it landed — drawn identically on
+    both surfaces, out of the pair each host's `say()` fills.
+
+    THE TIME IS THE STORE'S, not this browser's. The whole reason a save here means
+    anything is that the response is a re-read rather than an echo of the form (edit.py),
+    so the timestamp beside "saved" comes from the same answer: the bead's own
+    `updated_at`, as `bd` reports it after the write. "An editor that might not have
+    saved is worse than none" (gc-m2f) — and an editor that says "saved design" in
+    exactly the same words after the second save as after the first is one of those.
+
+    A refusal carries no time. There is nothing that landed for a time to be about. */
+function writeNote(text, bad, at) {
+  if (!text) return "";
+  const stamped = at ? clock(at) : "";
+  return `<p class="pane-saved ${bad ? "is-bad" : ""}" role="${bad ? "alert" : "status"}">${
+    esc(text)}${stamped ? ` <span class="pane-saved-at">· ${esc(stamped)}</span>` : ""}</p>`;
+}
+
 /** The pane's title bar, shared by the reading half and every form — one close button in
     one place, so escaping the pane is the same gesture whatever it is showing. */
 function paneHead(eyebrow) {
@@ -2295,7 +2328,14 @@ function paneHtml(m) {
   // Nothing selected is nothing drawn: a permanently docked empty panel would cost the
   // board a third of its width to say "pick something". The invitation is one line in
   // the meta above the board instead, where it costs nothing.
-  if (!state.sel) return "";
+  //
+  // The one exception is a note with nowhere else to go — a card pressed while a form is
+  // open on the Plans tab is refused HERE, because that is where the press was (see
+  // formInTheWay), and a refusal nobody can read is a control that looks broken.
+  if (!state.sel) {
+    return state.paneNote ? paneHead("Planning")
+      + `<div class="pane-body">${writeNote(state.paneNote, state.paneBad, state.paneAt)}</div>` : "";
+  }
   const key = selKey();
   const b = m.byId.get(state.sel.id);
   const head = paneHead("Planning");
@@ -2323,8 +2363,7 @@ function paneHtml(m) {
   ].filter(([, v]) => v);
   return head + `
     <div class="pane-body">
-      ${state.paneNote ? `<p class="pane-saved ${state.paneBad ? "is-bad" : ""}"
-        role="${state.paneBad ? "alert" : "status"}">${esc(state.paneNote)}</p>` : ""}
+      ${writeNote(state.paneNote, state.paneBad, state.paneAt)}
       <h3 class="pane-title">${esc(b.title)}</h3>
       <div class="pane-id"><span class="mono">${esc(b.id)}</span>
         ${b.plan ? '<span class="bcard-plan">plan</span>' : ""}</div>
@@ -2352,7 +2391,7 @@ function paintPane(m) {
   // element on a different view, and treating it as this one's would dock an empty
   // panel beside the board and then freeze it there.
   const mine = state.form && state.form.host === "board";
-  $("#board-layout").classList.toggle("has-pane", !!state.sel || !!mine);
+  $("#board-layout").classList.toggle("has-pane", !!state.sel || !!mine || !!state.paneNote);
   if (mine) return;
   const keep = el.scrollTop;
   el.innerHTML = paneHtml(m || backlogModel("all"));
@@ -2364,8 +2403,9 @@ function paintPane(m) {
 function selectBead(rig, id) {
   // An open form owns the pane until it is saved or cancelled. Swapping the bead under
   // it would throw away whatever is typed in it, silently, on a stray click into the
-  // board — so the click is refused out loud instead.
-  if (state.form) return void formBusy();
+  // board — so the click is refused out loud instead, here rather than in a form that
+  // may well be on the other tab.
+  if (state.form) return void formInTheWay("board");
   if (selKey() === key2(rig, id)) return void closePane();
   state.paneNote = "";
   state.paneBad = false;
@@ -2386,7 +2426,9 @@ function selectBead(rig, id) {
 function closePane() {
   // Closing the pane with a form open closes the form and keeps the bead, rather than
   // both at once: one press, one thing lost, and the thing lost is the one you pressed.
-  if (state.form) return void closeForm();
+  // THIS SURFACE'S form only — a press on the Board may not throw away what is typed on
+  // the Plans tab, which is exactly the silent loss the guard above exists to stop.
+  if (state.form && state.form.host === "board") return void closeForm();
   state.sel = null;
   state.selData = null;
   state.paneNote = "";
@@ -2504,7 +2546,7 @@ const HOSTS = {
     data: () => state.selData,
     rig: () => (state.boardRig !== "all" ? state.boardRig : ""),
     land: (sel, data) => { state.sel = sel; state.selData = data; },
-    say: (msg, bad) => { state.paneNote = msg; state.paneBad = bad; },
+    say: (msg, bad, at) => { state.paneNote = msg; state.paneBad = bad; state.paneAt = at || ""; },
     acts: { edit: "Edit", link: "Link", mail: "Send to an agent" },
   },
   plans: {
@@ -2522,7 +2564,7 @@ const HOSTS = {
       state.planChange = null;
       state.planLanded = backlogLanded();
     },
-    say: (msg, bad) => { state.planNote = msg; state.planBad = bad; },
+    say: (msg, bad, at) => { state.planNote = msg; state.planBad = bad; state.planAt = at || ""; },
     acts: { edit: "Edit this plan", link: "Link", mail: "Send feedback to an agent" },
   },
 };
@@ -2563,10 +2605,34 @@ function beadActs(hostName) {
 
 /** One form at a time across the whole console, and the refusal says so wherever the
     stray click landed — including on the tab the form is NOT on, which is the case that
-    would otherwise look like a dead control. */
-function formBusy() {
-  const where = state.form && state.form.host === "plans" ? "the Plans tab" : "the Board tab";
-  formSays(`Save or cancel the form open on ${where} first — one at a time.`);
+    would otherwise look like a dead control.
+
+    IT IS A REFUSAL AND NOT A SWAP, and that is the whole of it. Opening a second form
+    throws the first one away, and with it whatever is typed in it — silently, on one
+    stray press. The Board hid that for a while by accident: a form REPLACES the pane
+    there, so the buttons that open one are not in the document while one is open. The
+    Plans tab opens the form UNDER the plan on purpose, which leaves the whole act block
+    on screen beside it — so Edit, Link, Send and Approve are each one press away from a
+    half-written plan, and the guard has to be real rather than incidental (gc-m2f).
+
+    WHERE IT IS SAID depends on where the form is. A form on the surface that was pressed
+    answers in its own note, which is right under the reader's eyes. A form on the OTHER
+    tab cannot: its note is painted into a view nobody is looking at, so that refusal is
+    spoken on the surface that was pressed instead — the only place it can be read. */
+function formInTheWay(hostName) {
+  const f = state.form;
+  if (f.host === hostName) {
+    formSays("Save or cancel this form first — one at a time.");
+    // The form in the way can be a long way from the button that was just pressed — on
+    // Plans it sits under the whole document — so the answer is pointed at as well as
+    // spoken. `nearest`, so a form already on screen does not move under the reader.
+    $(hostOf(hostName).el).scrollIntoView({ block: "nearest", behavior: "smooth" });
+    return;
+  }
+  const h = hostOf(hostName);
+  h.say(`A form is open on ${f.host === "plans" ? "the Plans tab" : "the Board tab"} — `
+    + "save or cancel it there first.", true);
+  h.repaint();
 }
 
 /** Open one form on one surface. `fields` is what it is editing and `base` is what the
@@ -2574,6 +2640,9 @@ function formBusy() {
     because their difference is both what gets sent and what a conflict is measured
     against. */
 function openForm(kind, hostName = "board") {
+  // Before anything else, and on both surfaces: everything below this line builds a new
+  // state.form, which is how an open one gets discarded along with what is typed in it.
+  if (state.form) return void formInTheWay(hostName);
   const m = backlogModel("all");
   const h = hostOf(hostName);
   const sel = h.sel();
@@ -3113,7 +3182,11 @@ async function postWrite(path, body, f) {
   // cached copy so the card moves now, and the real read overwrites that a beat later.
   const h = formHost();
   h.land({ rig: j.rig, id: j.id }, { key: key2(j.rig, j.id), data: j.prose || {} });
-  h.say(j.detail || "Saved.", false);
+  // Through pick() rather than off `updated_at` directly, for the reason every other
+  // date on this page goes through it: `bd`'s spelling of a field is not a contract. A
+  // bead with no date at all leaves the note timeless rather than inventing one — this
+  // console does not have a clock the store agrees with.
+  h.say(j.detail || "Saved.", false, pick(j.bead || {}, BEAD_DATE));
   state.form = null;
   h.repaint();
   load(true);
@@ -3237,7 +3310,7 @@ $("#view-board").addEventListener("input", formTyping);
 $("#view-plans").addEventListener("input", formTyping);
 
 $("#board-new").onclick = () => {
-  if (state.form) return void formBusy();
+  if (state.form) return void formInTheWay("board");
   state.sel = null;
   state.selData = null;
   openForm("new");
@@ -3700,8 +3773,7 @@ function plansProseHtml() {
 }
 
 function plansDocHtml(m) {
-  const note = state.planNote ? `<p class="pane-saved ${state.planBad ? "is-bad" : ""}"
-    role="${state.planBad ? "alert" : "status"}">${esc(state.planNote)}</p>` : "";
+  const note = writeNote(state.planNote, state.planBad, state.planAt);
   if (!state.plan) {
     return note + `<div class="plan-none">${empty(
       "Pick a plan on the left to read it, react to it, or revise it.")}</div>`;
@@ -3838,14 +3910,9 @@ function renderPlansChips(m, all) {
 }
 
 function selectPlan(rig, id) {
-  if (state.form) {
-    // The form may be on the other tab entirely, where its own refusal would be spoken
-    // into a panel nobody is looking at — so this one is said here.
-    if (state.form.host === "plans") return void formBusy();
-    state.planNote = "A form is open on the Board tab — save or cancel it there first.";
-    state.planBad = true;
-    return void paintPlansDoc();
-  }
+  // The form may be on the other tab entirely, where its own refusal would be spoken
+  // into a panel nobody is looking at — formInTheWay is what knows the difference.
+  if (state.form) return void formInTheWay("plans");
   state.planNote = "";
   state.planBad = false;
   state.planChange = null;

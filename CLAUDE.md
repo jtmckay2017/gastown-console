@@ -288,13 +288,26 @@ and a change that breaks any of them is wrong:
 - **It cannot fail quietly.** Every path returns `ok:true` with what the store now holds, or
   `ok:false` with a reason. The response is a re-read, never an echo of the form, so "saved"
   means the database agrees. The front end never clears a form on a failure and never
-  auto-dismisses the message.
+  auto-dismisses the message — and the note a landing leaves behind carries the **store's**
+  time beside it (`writeNote()`, off the re-read's own `updated_at`), because "saved design"
+  in the same words after the second save as after the first is an editor that might not have
+  saved. It is a clock time and not an `ago()`: that note is a live region, and a relative
+  time would rewrite itself — and re-announce itself — every eight seconds.
 
-Two things follow for the front end, both already true and both easy to undo by accident: an
+Three things follow for the front end, all easy to undo by accident: an
 open form **freezes the pane** against the 8s repaint (`paintPane`), because rebuilding a
-`<textarea>` under somebody discards what they typed; and a save posts **only the fields whose
+`<textarea>` under somebody discards what they typed; a save posts **only the fields whose
 value differs from the baseline**, because asserting a baseline for a field nobody opened is a
-chance to reject — or clobber — an edit that was never in dispute.
+chance to reject — or clobber — an edit that was never in dispute; and **one form at a time is
+enforced in `openForm()`** rather than left to whether a button happens to be on screen
+(gc-m2f). That distinction is the whole of it: on the Board a form *replaces* the pane, so the
+controls that open one are not in the document while one is open, and the rule looked held when
+it was only hidden. The Plans tab opens the form **under** the plan on purpose, which leaves
+Edit, Link, Send and Approve on screen beside a half-written plan — so every path that builds a
+`state.form` refuses instead (`formInTheWay()`), and it refuses on the surface that was
+*pressed*, because a form on the other tab speaks into a view nobody is looking at. `closePane()`
+closes this surface's form for the same reason: a press on the Board may not discard writing on
+Plans.
 
 The Board tab's `GET /api/bead` predates all of this and is still just a read. It takes two
 strings and uses them as dict keys into data the scheduler already read — it opens no file,
