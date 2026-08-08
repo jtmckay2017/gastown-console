@@ -715,7 +715,8 @@ def fixtures():
     # `local` is overwritten at seed time by where the server is actually bound — see
     # server.py; nothing else in these fixtures is allowed to know that.
     latest = {"local": True, "rigs": [
-        {"rig": "billing_api", "declared": True, "label": "Build and run the latest",
+        {"rig": "billing_api", "declared": True, "ready": True,
+         "label": "Build and run the latest",
          "note": "", "checkout": "mayor/rig", "source": "run-latest.json",
          "remote": "origin", "branch": "main",
          "stepNames": ["build", "launch"], "error": None,
@@ -736,9 +737,10 @@ def fixtures():
                  "  ledger/settle.go:88:12: undefined: RoundHalfEven\n"
                  "FAIL  build     1 error\n"
                  "=== build FAILED (exited 1) after 117s"},
-        {"rig": "mobile_app", "declared": False, "label": "Run the latest", "note": "",
-         "error": None, "run": None, "tail": ""},
-        {"rig": "web_platform", "declared": True, "label": "Build and play the latest",
+        {"rig": "mobile_app", "declared": False, "ready": False, "label": "Run the latest",
+         "note": "", "error": None, "run": None, "tail": ""},
+        {"rig": "web_platform", "declared": True, "ready": True,
+         "label": "Build and play the latest",
          "note": "", "checkout": ".", "source": "mayor/rig/run-latest.json",
          "remote": "origin", "branch": "main",
          "stepNames": ["build", "launch"], "error": None,

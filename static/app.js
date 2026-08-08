@@ -561,6 +561,9 @@ const latSecs = (run) => (run.finished || Date.now() / 1000) - (run.started || 0
     fine. */
 function latLine(row) {
   const run = row.run;
+  // A declaration that is THERE and broken must not read as one that is absent: those are
+  // opposite situations, and the fix for one is not the fix for the other.
+  if (row.error) return row.error;
   if (!row.declared) {
     return `no run-latest.json in this rig — nothing is declared, so there is nothing `
       + `to run. Open the row to see what one looks like.`;
@@ -631,10 +634,15 @@ function latRow(row, local) {
   // nobody else, and this console is read on a phone (gc-uu8).
   let act = "";
   if (!local) {
-    act = `<span class="muted lat-why">This console is not bound to this machine only,
-      so it cannot build or launch anything.</span>`;
-  } else if (!row.declared) {
-    act = `<span class="muted lat-why">Nothing declared for this rig.</span>`;
+    // Short here and spelled out once in the card head: the same sentence repeated down
+    // every rig is noise, and the reason is a fact about the console rather than the rig.
+    act = `<span class="muted lat-why">Not on this console.</span>`;
+  } else if (!row.ready) {
+    // `ready`, not `declared`: a declaration pointing at a tree that is not there is
+    // declared and unrunnable, and a button whose only outcome is a refusal is worse
+    // than a sentence saying what is wrong. The sentence is already in the row's line.
+    act = `<span class="muted lat-why">${esc(row.declared ? "Nothing to run yet."
+      : "Nothing declared for this rig.")}</span>`;
   } else {
     act = `<button type="button" class="btn small go" data-run="${esc(row.rig)}"
         ${busy ? "disabled" : ""}>${esc(row.label)}</button>`

@@ -338,12 +338,16 @@ def _view(town, rig):
     run, rerr = _read_json(os.path.join(_run_dir(town, rig), STATE))
     row = {"rig": rig, "label": (decl or {}).get("label") or "Run the latest",
            "note": (decl or {}).get("note") or "", "declared": decl is not None,
-           "error": err or rerr or None, "run": None, "tail": ""}
+           # Declared AND actually runnable, which are not the same thing — see below.
+           # The front end draws a button on this rather than on `declared`, so it never
+           # offers a press whose only possible outcome is a refusal.
+           "ready": False, "error": err or rerr or None, "run": None, "tail": ""}
     if decl:
         # Checked by the read as well as by start(), so a declaration pointing at a tree
         # that is not there says so on the panel instead of only when somebody presses
         # the button and waits for a refusal.
-        if not row["error"] and not _is_checkout(town, rig, decl["checkout"]):
+        row["ready"] = _is_checkout(town, rig, decl["checkout"])
+        if not row["ready"]:
             row["error"] = (f"{decl['source']} declares {decl['checkout']}, which is not "
                             "a git checkout — nothing there can be brought up to date")
         row["checkout"] = decl["checkout"]
