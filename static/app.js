@@ -5522,6 +5522,26 @@ function planStandingHtml(m, b, back) {
   </div>`;
 }
 
+/** WHAT KIND OF WORK this bead is — axis 2, and the reason the journey strip above it
+    can stop hinting at one (gc-d76). The kind was already on screen and doing no work:
+    `task` sat in a row of grey prose beside the rig name, indistinguishable from it. As
+    a badge it is a sibling of the priority and the status, which is what it is — a
+    property of the bead, not a stage of its journey.
+
+    A `research` LABEL beats the type, and that is the whole of the rule. This rig's
+    types are a dumping ground — 24 features, 10 bugs, 2 epics, 3 tasks — so a bead typed
+    `task` and labelled `research` is a research bead and the label is the word worth
+    reading. Nothing is inferred beyond that: no classifier, no keyword pass over the
+    prose, and where neither is written down no badge is drawn rather than a guessed one.
+    When the label wins, the type stays in the grey meta line beside it, so the badge is
+    a promotion of the more useful word and never a loss of the other. */
+function beadKind(b) {
+  const label = (b.labels || []).map((l) => String(l).trim())
+    .find((l) => l.toLowerCase() === "research");
+  const word = label || String(b.issue_type || "").trim();
+  return word ? { word, from: label ? "label" : "type" } : null;
+}
+
 function plansDocHtml(m, back = new Map()) {
   const note = writeNote(state.planNote, state.planBad, state.planAt);
   if (!state.plan) {
@@ -7478,28 +7498,32 @@ function planHistory() {
 /** A count of what is under the fold, for the line in the plan's header. Deliberately
     small: it is a signpost, not a summary of the history. */
 function histSummary(h) {
-  if (h.state === "error") return { text: `The console could not read this plan's history: ${h.error}`, bad: true };
-  if (h.state !== "ok") return { text: "Reading this plan's history…" };
+  if (h.state === "error") {
+    return { text: `The console could not read this plan's history: ${h.error}`, bad: true, revs: null };
+  }
+  if (h.state !== "ok") return { text: "Reading this plan's history…", revs: null };
   const e = h.entry;
-  if (e.error && !e.versions.length) return { text: `Its history could not be read: ${e.error}`, bad: true };
+  if (e.error && !e.versions.length) {
+    return { text: `Its history could not be read: ${e.error}`, bad: true, revs: null };
+  }
   const revs = e.versions.filter((v) => !v.first).length;
   const withdrawn = e.decisions.filter((d) => d.withdrawnBy).length;
-  const parts = [revs ? `Revised ${revs} time${revs === 1 ? "" : "s"}`
-    : "Not revised since it was filed"];
-  if (e.decisions.length) {
-    parts.push(`${e.decisions.length} thing${e.decisions.length === 1 ? "" : "s"} recorded against it`
-      + (withdrawn ? `, ${withdrawn} of them later withdrawn` : ""));
-  }
-  return { text: `${parts.join(" · ")}.` };
+  const text = e.decisions.length
+    ? `${e.decisions.length} thing${e.decisions.length === 1 ? "" : "s"} recorded against it`
+      + `${withdrawn ? `, ${withdrawn} of them later withdrawn` : ""}.`
+    : "Nothing has been recorded against this plan.";
+  return { text, revs };
 }
 
 /** The signpost that sits inside the journey strip. A button rather than an anchor: it
     moves focus as well as the page, so a keyboard reader arrives IN the history rather
     than somewhere above it with the scroll position changed under them.
 
-    It says the revision count, which is half of what gc-ovv asks the strip for — and it
-    is the SAME sentence histSummary() computes for no second reason. "Revised 4 times"
-    written twice, four lines apart, is two numbers that can disagree. */
+    It no longer says the revision count. That number is the Research ⇄ Plan loop's own
+    counter and since gc-d76 it is drawn ON that cell, where it means something — under
+    the bar it was a number with no phase beside it. It is still computed in exactly one
+    place (histSummary above), because "revised 4 times" written twice on one page is two
+    numbers that can disagree. */
 function histLine() {
   const s = histSummary(planHistory());
   return `<p class="plan-hist-line${s.bad ? " is-bad" : ""}">
@@ -7532,13 +7556,15 @@ function histLine() {
    WHAT EACH PHASE IS READ FROM, and every one of them is somebody else's write:
 
      filed       created_at. The one phase that is always true.
-     planned     a design or acceptance criteria exists (the `backlog` read's own
-                 definition of a plan), dated from the version that first wrote one.
-     researched  SEE BELOW. It is the one phase with no trace of its own.
+     plan        ONE cell with two traces in it (gc-d76), and the `why` names both.
+                 The plan half: a design or acceptance criteria exists (the `backlog`
+                 read's own definition of a plan), dated from the version that first
+                 wrote one. The research half: SEE BELOW — it is the half with no trace
+                 of its own, and it is never "done".
      decided     a comment the history read classified as a decision, a retraction, a
                  review or this console's own approval — gc-tmj's classifier, reused
                  rather than re-derived.
-     building    hooked or in_progress, or an assignee, whichever came first in the
+     working     hooked or in_progress, or an assignee, whichever came first in the
                  version history.
      in review   gt writes "MR created: <wisp>" on the bead when work is submitted, and
                  that comment is permanent where the merge request itself is compacted
@@ -7575,16 +7601,61 @@ function histLine() {
    FRONTIER — the furthest one reached — and anything behind it with no trace reads
    "skipped" (it did not happen here) while anything ahead of it reads "not yet". */
 
-/* The phases, in the order work moves in. `key` is what the code joins on and `label`
-   is the only thing on the page — there is no third spelling. */
+/* ---- the two axes, which is the whole of gc-d76 ----
+
+   AXIS 1 — WHERE IS IT?        this strip. The SAME words for every bead.
+   AXIS 2 — WHAT KIND OF WORK?  the bead's kind. A badge in the header (beadKind).
+
+   They are independent, and confusing them is what put "Building · now" on gc-lpb —
+   a bead whose first line reads "THIS BEAD PRODUCES A DOCUMENT. NOTHING BUILT. If a
+   pull request comes out of this bead, it is wrong." While an agent researched it, the
+   strip watched that activity and named it as its opposite.
+
+   "Building" was the error and it was an error of ENCODING BOTH AXES IN ONE WORD: that
+   an agent is on it (axis 1, this strip's business, correct) and that the work is code
+   (axis 2, and wrong here). Take the axis-2 half away and the word cannot be wrong
+   again — so the phase is "Working", one word, for a feature, a bug, a chore, a
+   decision and a research task alike, which is exactly what the trace under it means
+   (hooked, or in_progress, or an assignee).
+
+   REJECTED — per-kind phase words ("Writing" for a document, "Building" for code).
+   They need a rule that classifies each bead and that rule can itself be wrong;
+   "Building" on a research bead is annoying, but a misclassifier produces wrong words
+   silently and forever. A fixed error traded for a variable one is a bad trade.
+
+   REJECTED — per-kind phase SETS (a research bead skipping In review and Merged). A
+   document bead's deliverable is still a commit, a branch, a merge request and a merge.
+   The journey really is the same for every kind; only the word was lying.
+
+   The phases, in the order work moves in, and the STAGE each belongs to.
+
+   SIX cells, not seven, because research and plan are ONE. Joel: "i already thought
+   research should be before planned since those are kind of a loop that can be back and
+   forth." Research comes first — you research, then you plan — and then the two loop:
+   plan, find a gap, research, revise, research again. A row of boxes can draw a
+   sequence and cannot draw a loop, so the loop goes INSIDE one cell and the ⇄ is the
+   whole of it. The revision count sits on that cell for the same reason: it is the
+   loop's own counter, and under the bar it was a number with no phase beside it.
+
+   `key` is what the code joins on and `label` is what is drawn. `said` is a second
+   spelling of exactly one label, and it exists because ⇄ is a picture: a screen reader
+   may voice it as "left right arrow" or as nothing at all, so the loop cell is heard as
+   words — and jrnSaid's sentence uses those same words rather than inventing a third. */
 const JOURNEY = [
-  ["filed", "Filed"],
-  ["planned", "Planned"],
-  ["researched", "Researched"],
-  ["decided", "Decided"],
-  ["building", "Building"],
-  ["review", "In review"],
-  ["merged", "Merged"],
+  { key: "filed", label: "Filed", stage: "settling" },
+  { key: "plan", label: "Research ⇄ Plan", said: "Research and plan", stage: "settling" },
+  { key: "decided", label: "Decided", stage: "settling" },
+  { key: "working", label: "Working", stage: "doing" },
+  { key: "review", label: "In review", stage: "doing" },
+  { key: "merged", label: "Merged", stage: "doing" },
+];
+/* The two stages. The one question an operator actually asks of this strip is "is this
+   still being figured out, or is it being done?", and a labelled grouping answers it
+   before a single phase word is read — which is gc-d76's third acceptance criterion.
+   Every phase belongs to exactly one, and the split is where the deciding stops. */
+const JRN_STAGES = [
+  { key: "settling", head: "Settling what to do" },
+  { key: "doing", head: "Doing it" },
 ];
 /* The five states a phase can be in, and the word for each. The word is not decoration:
    the glyph is aria-hidden and the colour is a class, so this is the only telling of a
@@ -7717,24 +7788,29 @@ function planJourney(b) {
   const closed = isClosed(b);
   const q = jrnQueue(b.rig);
 
-  // -- planned
+  // -- the plan half of the loop cell
   const wrote = jrnFirst(vers, jrnWrote);
   const planned = !!b.plan || !!(prose && (prose.design || prose.acceptance));
 
-  // -- researched. Never "done": see the header.
+  // -- the research half. Never "done": see the header.
   const labelled = (b.labels || []).some((l) => String(l).toLowerCase() === "research");
   const inPlan = !!prose && JRN_RESEARCH.test(["design", "acceptance", "desc", "notes"]
     .map((k) => prose[k] || "").join("\n"));
   const asked = labelled || inPlan;
+  // The loop's counter, and the ONE place the number is spelled — histSummary computes
+  // it for the signpost's sentence too. Null rather than 0 while the history is being
+  // read: a plan whose history is not in hand has not been revised zero times, and the
+  // cell says nothing rather than saying nothing happened.
+  const revs = histSummary(h).revs;
 
   // -- decided
   const decided = said.filter((d) => JRN_DECIDING.has(d.kind));
   // Oldest last, like every list here: the first decision is the end of the array.
   const firstDec = decided.length ? decided[decided.length - 1] : null;
 
-  // -- building
+  // -- working
   const picked = jrnFirst(vers, jrnPicked);
-  const building = JRN_WORKING.has(beadStatus(b)) || !!b.assignee || !!picked;
+  const working = JRN_WORKING.has(beadStatus(b)) || !!b.assignee || !!picked;
 
   // -- in review, and merged
   const mrs = said.filter((d) => d.kind === "mr");
@@ -7751,32 +7827,42 @@ function planJourney(b) {
     filed: { on: true, at: b.created_at,
       why: "Every bead is filed. This one was created "
         + `${when(b.created_at) || "at an unrecorded time"}.` },
-    planned: {
+    // ONE cell holding two traces that loop (gc-d76). Its state is the FURTHEST of its
+    // two halves, and since research is never "done" that is the plan whenever a plan
+    // is written. Both traces are named in the `why`, which is what keeps the research
+    // half's honesty on the page: the cell can read "done" while the sentence under the
+    // bar still says nobody records whether research happened.
+    plan: {
       on: planned,
+      // Research asked for and no plan written yet is the one state this cell cannot
+      // answer: there is nothing written down, and the thing that would have written it
+      // leaves no trace of its own. A plan in hand settles the cell either way.
+      known: planned || !asked,
       at: wrote ? wrote.at : "",
-      why: planned
-        ? ("A design or acceptance criteria is written on this bead, which is what this "
-          + "console means by a plan." + (wrote ? "" : versOk
-            ? " The version that first wrote one is further back than the history read "
-              + "goes, so the date is not in hand."
-            : " When it was written is not known — the version history could not be read."))
-        : "Nothing is written in the design or the acceptance criteria.",
-    },
-    researched: {
-      on: false,
-      known: !asked,
-      at: "",
-      why: asked
-        ? ("Research was asked for — " + (labelled
-          ? "this bead carries the “research” label."
-          : "the plan asks for it in writing.")
-          + " Whether it happened is NOT recorded anywhere: the step that runs it is "
-          + "told to write its findings into the plan beside the decision they inform, "
-          + "so a finished research pass reads as ordinary prose. The console will not "
-          + "guess either way.")
-        : "Nobody asked for research on this one: no “research” label, and nothing in "
-          + "the plan asks for any. It is opt-in by design, so this is an answer rather "
-          + "than a gap.",
+      // The loop's counter, on the loop's own cell. Nothing at all while the history is
+      // being read, rather than a zero that would read as "never revised".
+      note: revs == null ? ""
+        : revs ? `revised ${revs} time${revs === 1 ? "" : "s"}` : "not revised",
+      why: [
+        planned
+          ? ("The plan: a design or acceptance criteria is written on this bead, which "
+            + "is what this console means by a plan." + (wrote ? "" : versOk
+              ? " The version that first wrote one is further back than the history read "
+                + "goes, so the date is not in hand."
+              : " When it was written is not known — the version history could not be read."))
+          : "The plan: nothing is written in the design or the acceptance criteria.",
+        asked
+          ? ("Research: it was asked for — " + (labelled
+            ? "this bead carries the “research” label."
+            : "the plan asks for it in writing.")
+            + " Whether it happened is NOT recorded anywhere: the step that runs it is "
+            + "told to write its findings into the plan beside the decision they inform, "
+            + "so a finished research pass reads as ordinary prose. The console will not "
+            + "guess either way.")
+          : "Research: nobody asked for any on this one — no “research” label, and "
+            + "nothing in the plan asks for it. It is opt-in by design, so this is an "
+            + "answer rather than a gap.",
+      ],
     },
     decided: {
       on: !!firstDec,
@@ -7795,19 +7881,20 @@ function planJourney(b) {
             + "answer, approval or closure. Reading comments for that is a guess — see "
             + "the decision record below the plan for what it read.",
     },
-    building: {
-      on: building,
+    working: {
+      on: working,
       // A CLOSED bead is the only one that needs its history to answer this. An open
       // bead nobody has picked up says so on its own face — status and assignee are
       // this minute's fact and they are enough. A closed one has already passed through
       // whatever happened to it, so "not yet" would be a lie and only the version
       // history can say; without one, the console says it does not know.
-      known: building || versOk || !closed,
+      known: working || versOk || !closed,
       at: picked ? picked.at : "",
       // The status named here is the bead's CURRENT one, not the one it had at the
       // version that proves it was picked up — those are different facts and the
-      // sentence says which is which.
-      why: building
+      // sentence says which is which. It names no KIND of work, which is the whole of
+      // change 3: what kind this is lives on the badge in the header.
+      why: working
         ? ((picked ? "Picked up at the version dated above. It now reads"
           : "The bead says so now:")
           + ` status ${beadStatus(b)}`
@@ -7858,7 +7945,7 @@ function planJourney(b) {
   // not happen is skipped rather than pending — which is the whole of gc-ovv's second
   // and third acceptance criteria, and the difference between a playtest bug reading as
   // finished and reading as 60% stalled forever.
-  const keys = JOURNEY.map(([k]) => k);
+  const keys = JOURNEY.map((j) => j.key);
   const front = keys.reduce((n, k, i) => (phases[k].on ? i : n), 0);
   // A closed bead's journey is over, so a phase AHEAD of the frontier that did not
   // happen will not happen either — "not yet" would be a promise nobody is keeping. The
@@ -7866,12 +7953,12 @@ function planJourney(b) {
   // request still in the queue, which is exactly the state `gt done` leaves behind, so
   // "merged — not yet" there is a true statement about work in progress.
   const over = closed && !open;
-  return JOURNEY.map(([key, label], i) => {
-    const p = phases[key];
+  return JOURNEY.map((j, i) => {
+    const p = phases[j.key];
     const state_ = p.known === false ? "unknown"
       : p.on ? (i === front ? "now" : "done")
         : i < front || over ? "skipped" : "pending";
-    return { key, label, state: state_, at: p.at || "", why: p.why };
+    return { ...j, state: state_, at: p.at || "", note: p.note || "", why: p.why };
   });
 }
 
@@ -7910,22 +7997,32 @@ function jrnSaid(b, phases) {
     parts.push("Nothing has happened to this bead yet");
   }
   if (unknown.length) {
-    parts.push(`${listWords(unknown.map((p) => p.label.toLowerCase()))} `
+    // `said` where a label has one, so this sentence never has to pronounce a ⇄.
+    parts.push(`${listWords(unknown.map((p) => (p.said || p.label).toLowerCase()))} `
       + `${unknown.length === 1 ? "is" : "are"} not known`);
   }
   return `${parts.join(" · ")}.`;
 }
 
+/** A phase's name, for the eye and for a screen reader. They differ for exactly one
+    phase and only because ⇄ is a picture rather than a word — see JOURNEY. */
+function jrnName(p) {
+  return p.said
+    ? `<span aria-hidden="true">${esc(p.label)}</span><span class="sr-only">${esc(p.said)}</span>`
+    : esc(p.label);
+}
+
 /** One segment. A list item rather than a button: the whole strip has ONE control under
-    it (the evidence expander), because seven expanders in a row is the wall of tab stops
+    it (the evidence expander), because six expanders in a row is the wall of tab stops
     the map's arrow keys exist to avoid, and every segment's own answer is two words
     long anyway. */
 function jrnItem(p) {
   const s = JRN_STATES[p.state] || JRN_STATES.pending;
   return `<li class="jrn jrn-${esc(p.state)}"${p.state === "now" ? ' aria-current="step"' : ""}>
     <span class="jrn-mark" aria-hidden="true">${s.glyph}</span>
-    <span class="jrn-name">${esc(p.label)}</span>
+    <span class="jrn-name">${jrnName(p)}</span>
     <span class="jrn-state">${esc(s.word)}${p.at ? ` · ${esc(ago(p.at))}` : ""}</span>
+    ${p.note ? `<span class="jrn-note">${esc(p.note)}</span>` : ""}
   </li>`;
 }
 
@@ -7935,11 +8032,16 @@ function jrnItem(p) {
     thing on this page. */
 function jrnWhyRow(p) {
   const s = JRN_STATES[p.state] || JRN_STATES.pending;
+  // A `why` is a list when the phase has more than one trace under it, which is exactly
+  // the Research ⇄ Plan cell: one paragraph each, so a cell reading "done" off its plan
+  // half can still say in full that its research half is not recorded anywhere.
+  const why = Array.isArray(p.why) ? p.why : [p.why];
   return `<li class="jrn-wrow jrn-${esc(p.state)}">
     <p class="jrn-whead"><span class="jrn-mark" aria-hidden="true">${s.glyph}</span>
-      <strong>${esc(p.label)}</strong> <span class="badge">${esc(s.word)}</span>
-      ${p.at ? `<span class="muted">${esc(when(p.at))}</span>` : ""}</p>
-    <p class="jrn-wwhy">${esc(p.why)}</p>
+      <strong>${jrnName(p)}</strong> <span class="badge">${esc(s.word)}</span>
+      ${p.at ? `<span class="muted">${esc(when(p.at))}</span>` : ""}
+      ${p.note ? `<span class="muted">${esc(p.note)}</span>` : ""}</p>
+    ${why.map((t) => `<p class="jrn-wwhy">${esc(t)}</p>`).join("")}
   </li>`;
 }
 
@@ -7947,9 +8049,22 @@ function jrnWhyRow(p) {
     have read a word — where is this, and how settled is it. */
 function planJourneyHtml(b) {
   const phases = planJourney(b);
+  // Two lists rather than one, because the stages are the first thing read (gc-d76) and
+  // a heading over a group is how that is said to a screen reader as well as drawn. The
+  // numbering carries on across the break — `start` — so the six are still one sequence.
+  let n = 0;
+  const stages = JRN_STAGES.map((st) => {
+    const mine = phases.filter((p) => p.stage === st.key);
+    const from = n + 1;
+    n += mine.length;
+    return `<section class="jrn-stage">
+      <h4 class="jrn-stage-head">${esc(st.head)}</h4>
+      <ol class="jrn-bar" start="${from}">${mine.map(jrnItem).join("")}</ol>
+    </section>`;
+  }).join("");
   return `<div class="plan-journey">
     <h3 class="sr-only">This plan's journey</h3>
-    <ol class="jrn-bar">${phases.map(jrnItem).join("")}</ol>
+    <div class="jrn-stages">${stages}</div>
     <p class="jrn-said">${esc(jrnSaid(b, phases))}</p>
     ${histLine()}
     <button type="button" class="btn small jrn-why-btn" data-jrn="1"
