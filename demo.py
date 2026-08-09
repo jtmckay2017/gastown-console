@@ -12,6 +12,7 @@ import graph
 import history
 import queued
 import questions
+import respond
 import review
 
 
@@ -1020,6 +1021,20 @@ def _history(status=None):
                              "taken out of the plan, which is why the console shows this "
                              "note as stale rather than pinning it somewhere new."},
                 ], _ago(minutes=40), "127.0.0.1"), {"minutes": 40}),
+                # THE RESPONSE CASE (gc-v9x), written by respond.render() for the same
+                # reason the review above it is written by review.render(). It is the row
+                # that answers "what happened to my comments" — the console's own record
+                # of who was sent to answer that review and why that role — and it sits
+                # directly under it, a minute later, which is the order the two are
+                # written in and the order they have to read in. The work order inside it
+                # is the same text the mail carried, so what the demo shows is what a
+                # responder would actually have been asked for: a revised plan, a
+                # structured question rather than a guess, and no code.
+                (beads.ACTOR, respond.render(
+                    ba34_to[0], ba34_to[1], ba34_to[2],
+                    {"notes": 3, "answers": 0, "open": 0}, _ago(minutes=39), "127.0.0.1",
+                    1, "billing_api", "ba-34",
+                    "Retry webhook deliveries with exponential backoff"), {"minutes": 39}),
             ]),
         },
         # Read against the cap. billing_api commits often enough that `bd history` ran
@@ -1574,10 +1589,10 @@ def fixtures():
         # How each plan got to be what it says, and what was decided on the way. Keyed
         # "<rig>/<id>" exactly as history.key() spells it. See _history() for what this
         # fixture is and is not the same shape as, live.
-        "history": _history(),
+        "history": _history(status),
         # Every open question in every plan, and which have been answered (gc-cgp).
         # Derived from the two fixtures above rather than written out — see _questions().
-        "questions": _questions(backlog, _history()),
+        "questions": _questions(backlog, _history(status)),
         # Built last of the panels because it reads two of the others — see _queue().
         "queue": _queue(status, backlog),
         # Every list below arrives deliberately out of order — the console sorts each one

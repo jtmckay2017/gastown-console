@@ -314,16 +314,10 @@ def _live(status):
     and rig agents alike, because an assignee is not required to be in the bead's own rig
     — a plan written by the mayor is assigned to the mayor."""
     out = {}
-    rows = list(status.get("agents") or [])
-    for block in status.get("rigs") or []:
-        if isinstance(block, dict):
-            rows += list(block.get("agents") or [])
-    for agent in rows:
-        if not isinstance(agent, dict) or not agent.get("running"):
+    for agent in _all_agents(status):
+        if not agent.get("running"):
             continue
-        address = str(agent.get("address") or "").strip()
-        if not address:
-            continue
+        address = str(agent["address"]).strip()
         row = {"address": address, "role": str(agent.get("role") or "agent")}
         for name in _spellings(address):
             out.setdefault(name, row)
@@ -343,20 +337,27 @@ def _spellings(address):
     return [name for name in out if name]
 
 
+def _all_agents(status):
+    """Every agent row the `status` read carried, town and rigs alike, running or not."""
+    status = status if isinstance(status, dict) else {}
+    rows = list(status.get("agents") or [])
+    for block in status.get("rigs") or []:
+        if isinstance(block, dict):
+            rows += list(block.get("agents") or [])
+    return [a for a in rows
+            if isinstance(a, dict) and str(a.get("address") or "").strip()]
+
+
 def addresses(status):
     """Every address the `status` read carried, for bounding an operator-typed target.
     The same rule dispatch.targets() applies to a sling target and for the same reason:
     an address this console has not been told about is one it has no business naming in a
-    permanent record, still less waking."""
-    out = set()
-    for agent in status.get("agents") or [] if isinstance(status, dict) else []:
-        if isinstance(agent, dict) and str(agent.get("address") or "").strip():
-            out.add(agent["address"].strip())
-    for block in (status or {}).get("rigs") or []:
-        for agent in (block or {}).get("agents") or []:
-            if isinstance(agent, dict) and str(agent.get("address") or "").strip():
-                out.add(agent["address"].strip())
-    return out
+    permanent record, still less waking.
+
+    Not filtered by `running`, unlike the pick above it. Mailing a sleeping agent is a
+    real thing to want — its inbox survives, and the operator can see from the Agents tab
+    that it is down. What the console will not do is name an address nobody told it about."""
+    return {str(a["address"]).strip() for a in _all_agents(status)}
 
 
 # ---------------------------------------------------------------- the write
@@ -465,9 +466,12 @@ def _failed(body, rig, ident, repo, demo):
 
 
 def _role_of(status, address):
-    for name, row in _live(status).items():
-        if name == address:
-            return row["role"]
+    """What the `status` read calls this agent. Off every row rather than the live ones,
+    because the operator may deliberately name one that is down and the record should say
+    "witness", not "agent", about it either way."""
+    for agent in _all_agents(status):
+        if str(agent["address"]).strip() == address:
+            return str(agent.get("role") or "agent")
     return "agent"
 
 

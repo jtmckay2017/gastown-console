@@ -2868,6 +2868,8 @@ function openForm(kind, hostName = "board") {
       ? qStillOpen(b.rig, b.id, qInHand()) : 0,
     dispatched: false,
     respondedTo: "",
+    order: "",
+    failedNoted: false,
     // Set by the server's own refusal, never guessed at here: a repeat approval, a bead
     // already on a hook, a bead with no plan on it at all.
     reasons: [],
@@ -3786,15 +3788,21 @@ async function sendFromPane(f) {
     }
     f.dispatched = true;
     f.respondedTo = j.target;
-    to = j.target;
-    // The work order goes into the mail the console is about to send, under whatever the
-    // operator wrote. It is appended rather than merged into the box for the reason the
-    // hint above the box gives: the covering letter is theirs to edit, and what the
-    // responder is ASKED to do is the console's and is the same words that went onto the
-    // bead. A responder that reads only its inbox and a reader who only ever reads the
-    // plan are looking at one request, not two.
-    message = `${message}\n\n${j.brief}`;
+    f.order = j.brief;
     load(true);
+  }
+  // Applied here rather than inside the block above, so that a SECOND press after a
+  // failed mail addresses the same responder and carries the same work order. The record
+  // on the bead names one agent; a retry that quietly went somewhere else — or, with the
+  // box left empty, nowhere at all — would make that record wrong. The work order is
+  // appended to whatever the operator wrote rather than merged into the box, for the
+  // reason the hint above the box gives: the covering letter is theirs to edit, and what
+  // the responder is ASKED to do is the console's, and is the same words that went onto
+  // the bead. A responder reading only its inbox and a reader reading only the plan are
+  // looking at one request, not two.
+  if (picks && f.dispatched) {
+    to = f.respondedTo;
+    message = `${message}\n\n${f.order}`;
   }
   try {
     const r = await fetch("/api/mail", { method: "POST",
@@ -3816,7 +3824,10 @@ async function sendFromPane(f) {
       // second entry saying so — dispatch.py's FAIL_MARK, one endpoint along. It is
       // fire-and-report: the send already failed and a failure to record the failure is
       // not something a second red box helps with, so it is folded into this one.
-      const also = f.dispatched ? await respondFailed(f, j.error) : "";
+      // Once per dispatch record, not once per press: the bead already says nobody was
+      // woken, and a second identical entry is a second permanent Dolt commit saying
+      // what the first one said.
+      const also = f.dispatched && !f.failedNoted ? await respondFailed(f, j.error) : "";
       return void formFails(`${j.error || "The send failed and said nothing about why."}${
         kept ? ` Your ${kept} ${are} recorded on ${f.id} and will not be written again — `
           + "this is only the mail that did not go, so nobody has been woken about it "
@@ -3850,11 +3861,12 @@ async function respondFailed(f, why) {
         reason: String(why || "the mail did not go and said nothing about why") }) });
     const j = await r.json();
     if (j && j.ok) {
+      f.failedNoted = true;
       load(true);
       return ` The bead already says a response was dispatched to ${f.respondedTo}, so it `
         + "now also says nobody was woken for it.";
     }
-  } catch (e) { /* below */ }
+  } catch { /* the sentence below covers this too — there is nothing else to try */ }
   return ` The bead says a response was dispatched to ${f.respondedTo} and the console `
     + "could not add that nobody was woken — say so there yourself, or press Send again.";
 }
