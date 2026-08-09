@@ -139,7 +139,11 @@ was skipped said on the page rather than left to look like nothing waiting.
 `history` is the heaviest *per bead* and the reason the second lease exists: `bd history` on
 one bead is the whole issue at every commit in that rig's database since the row existed —
 1030 entries and 5.5MB for a bead with two real versions — so it is deduped down to a few
-kilobytes before it is cached, and it is never asked for a plan nobody has open. `latest`
+kilobytes before it is cached, and it is never asked for a plan nobody has open. `mq` is
+the smallest, and the only read here that draws no panel at all: one `gt mq list` per rig,
+1.4s for this town's two, and it exists solely so the Plans tab's journey strip can tell a
+bead that is in review from one that merged — a distinction `gt done` destroys by closing
+the source bead at submission time (gc-ovv). `latest`
 is the cheapest — two small JSON files and a seek to the end of a log per rig, no `gt`, no
 `bd`, no Dolt — and it runs at the *fastest* cadence in the table anyway, for the opposite
 reason to everything else here: it is the one panel somebody sits and watches, because it
@@ -646,6 +650,7 @@ Other things not to erode:
 | `queued.py` | The `queue` read: what the scheduler is holding, what each item is blocked behind, and — in words — why nothing is dispatching. With deferred dispatch on, a stalled queue and a finished town draw the same blank page; this is the only thing that tells them apart, so it returns a *verdict* and the arithmetic behind it, not just a list. One `gt scheduler status --json`. Not `queue.py` (stdlib, and this directory is `sys.path[0]`) and not `dispatch.py` (the write above): this is the read that can only ever *say* why nothing is dispatching. |
 | `backlog.py` | The `backlog` read: each rig's whole backlog with its structure intact — the epic hierarchy, the `blocks` edges, and why every closed bead closed. The Work tab's reads are all about this minute; this is the one a ceremony reads. Slowest cadence, biggest payload, trimmed hardest. Also owns the prose table behind `GET /api/bead` — the four long fields, kept beside the panel rather than in it — and `apply_write()`, which folds a bead the console just wrote into that cache so a save is visible before the next read lands. |
 | `history.py` | The `history` read: how the plan somebody is reading got to be what it says, and what was decided on the way. Two sources, kept apart on purpose — versions from `bd history` (Dolt's own record, and 99% redundant: 1030 entries and 5.5MB for a bead with two real versions, so the dedupe *is* the read), decisions from `bd comments`, because that is where a decision already lives and a comment survives the rewrite of the body that the version list beside it is recording. The second read in the console built on a LEASE, and for the same reason as the first: far too expensive for every plan in town on a cadence, and free when nobody is reading one. Owns the prose differ too — `difflib` on lines, with reworded lines drawn once with the changed words marked rather than twice in red and green. And it owns the payload budget, which is the second half of "no unbounded query": forty versions of five prose fields would be a megabyte on every eight-second poll, so each half of the read spends a character budget newest-first and says what it could not carry, rather than dropping a row and reporting a shorter history than the store holds. |
+| `mq.py` | The `mq` read: which beads are sitting in each rig's merge queue right now. The smallest read in the table and the only one that draws no panel of its own — it decorates the Plans tab's journey strip the way `models.py` decorates the agent lists. It exists because `gt done` CLOSES a bead when the work is SUBMITTED, not when it merges (measured on gc-8v0: closed_at 00:03, the refinery still holding it at 00:26), so nothing written on a closed bead can tell "in review" from "merged" and only the queue can. Keeps an empty queue and an unreadable one strictly apart, because "no merge request for this bead" is what promotes a closed bead to *merged* and a rig whose refinery is down must never do that. One `gt mq list <rig> --json` per rig. |
 | `graph.py` | The same beads, drawn: epic trees and the `blocks` graph as SVG, laid out in stdlib Python. Not a read — it takes what `backlog.py` has already trimmed and rides inside that panel, so the picture and the lists beside it can never be a cadence apart. The one place markup is generated on the server, which is why it does its own escaping. Its nodes are controls rather than boxes — focusable, named, and read out in full by `app.js` — because every title in here is clipped to a pixel budget. |
 | `static/vendor/` | The one piece of third-party code in the project: mermaid, pinned and hashed, plus its licence and the provenance chain in a README beside it. Loaded lazily by `app.js` on the first mermaid fence and never otherwise; served from here and never from a CDN. Read that README before adding anything to this directory — a second file in it is a design decision that needs a human. |
 | `static/index.html` | The whole page skeleton; every panel is an empty `<div id=…>`. The one exception to "static" is `<meta name="gt-dispatch">`, which the server fills in — see `_page()`. Note that the *second* loopback-only capability does NOT get a second marker: `run-latest` carries its answer in the `latest` read instead, which is exactly what that function's note asks for. |
@@ -854,6 +859,49 @@ could not carry — a plan not scanned, a plan whose answers were not checked th
 said by count, because a list of what is waiting that is quietly short reads as *nothing is
 waiting*, which is the failure this whole feature exists to end.
 
+**And it opens with where the bead has got to** (gc-ovv). The mayor proposed a progress
+bar over a formula's steps and the operator refused it in one sentence: *"those steps you
+listed look like nothing to do with planning or research. just want to follow one bead
+during its journey easily through the process"*. He is right — those steps are
+`mol-polecat-work`'s, they are the implementation phase only, and a bar over them reads 0%
+for a bead that has been planned, argued over and decided, then jumps to 100% the moment it
+merges. So the strip above the plan is the whole journey — filed, planned, researched,
+decided, building, in review, merged — with the current phase marked, the revision count
+beside it, and the signpost into the history it already had. Five things about it are
+decisions rather than implementation:
+
+* **Nothing is hand-maintained, and there is no phase field.** Every phase is
+  reconstructed from a trace something else already writes: `created_at`, the design
+  field, a comment gc-tmj's classifier read as a decision, a status or an assignee in the
+  version history, gt's own `MR created:` back-link, the merge queue. A derived view
+  cannot drift from reality; a status somebody has to remember to update always does,
+  which is the pattern this town spent two days removing from the game.
+* **`gt done` closes a bead when the work is SUBMITTED, not when it merges.** Measured on
+  gc-8v0: `closed_at` 00:03, the refinery still arguing about it at 00:26. A strip that
+  read `closed_at` as "merged" would tell an operator their work had landed while it sat
+  in a queue — so the `mq` read asks the queue, and three answers stay apart: a request
+  still in the queue is IN REVIEW, a closed bead whose request has left it is MERGED, and
+  a queue that could not be read is NOT KNOWN. Ignorance here never defaults to merged.
+* **Researched can only ever be half-known, and it says which half.**
+  `mol-idea-to-plan`'s research step is told to *"write the findings into the plan beside
+  the decision they inform"*, so a finished pass is indistinguishable from any other
+  paragraph an agent wrote. What is visible is that research was ASKED for — the step's
+  own two triggers, a `research` label or RESEARCH: in the plan — so the phase is drawn
+  as skipped when nobody asked and as not-known when somebody did, and never as done.
+  What the step should write instead is filed as hq-442 against the formula, because that
+  is a change to gastown and not to this console.
+* **A phase that never happened is not a phase that is pending.** A bug found in a
+  playtest goes filed → building → merged and must not look 60% stalled forever, so the
+  phases are placed against the FRONTIER — the furthest one reached — and anything behind
+  it with no trace reads "skipped" while anything ahead of it reads "not yet". A closed
+  bead's journey is over, so its unreached phases are skipped too — unless a merge
+  request is still in the queue, which is the one thing that genuinely still moves under
+  a closed bead.
+* **Every phase can be disbelieved.** Each segment clips its answer to two words, so the
+  recovery path is a real button under the bar (never a hover) that prints what each
+  phase was read from, in a sentence. Same posture as `workLane()` and gc-tmj's
+  classifier: the console may say what it thinks, and may never stop showing what it read.
+
 **And it shows how the plan got here, and what was decided** (gc-tmj). Everything else on
 this tab draws the plan as it stands now, which is all the `backlog` read carries — so a
 principle proposed on Tuesday and withdrawn on Wednesday appeared nowhere at all, and the
@@ -882,7 +930,7 @@ be done to a bead — edit it, link it, mail an agent about it, approve it and s
 one block (`beadActs()`) drawn identically here and on the Board's pane, so neither tab can
 quietly grow a capability the other one lacks. `HOSTS[…].acts` is the only difference and it
 is only the wording.
-| `static/app.js` | Fetch, state, and all rendering. Vanilla JS, no framework. Nine lists drill a row down into the rest of what its read already carried; the shared half of that is the "expandable detail" section near the top — `state.open`, `expandRow()`, `detailGrid()`, `prose()`, `paint()`, `expander()`. Expansion keys are namespaced per panel, because one flat set would let a mail id and a rig name mean the same row. It also carries the console's **one renderer** — `planBlocks()`/`planNodes()` in the "plans" section, which turns an agent's `design` field into a document: markdown headings, emphasis, links, tables, blockquotes, rules, nested lists and fenced code that keeps its language, plus the caps headings and hanging-indent numbered states this town's agents were writing first. It is hand-rolled and stays hand-rolled (a markdown dependency breaks constraint 1) and it stays on the *client* (a second server-side markup generator is what `graph.py`'s header asks not to have). **It builds DOM nodes and never a string of markup** — see the next section. The "diagrams" section below it is where the one vendored dependency lives: it loads mermaid on the first ```mermaid fence, rebuilds the SVG that comes back through its own allowlist, and puts it in a shadow root. The section under that is the review (gc-ljj): one flattener (`rvIndex`) that both takes a quote and finds it again, the three placements a note can end up in, and note cards built through the same `pel()` allowlist as the plan — because a note round-trips through the database and comes back untrusted. And the section under THAT is the questions (gc-cgp): `qBlocks()`, the console's only definition of what a question in a plan IS — a recognition pass over blocks `planBlocks()` already produced rather than a branch inside it, which is what lets the same code read a snippet from a plan nobody has open for the cross-plan list, with no second parser anywhere and none on the server. The cards it draws go through `pel()` for the review's reason twice over: the question and every option are an agent's words, on controls, on a page that can dispatch. `planStanding()` is over in the plans section and is the other end of `close.py`'s format (gc-43d) — the one place in this project a format is parsed in two languages, which is why it is a single anchored regex and is named at both ends. `sendFromPane()` is where a review pass actually goes out (gc-v9x): three records and a mail, in that order, each one flagged on the form so a failure at any step never writes an earlier one twice — and `qStillOpen()` beside the questions, which counts what this plan still asks off the same cross-plan list the index draws, so the responder is told what the operator has not decided. Who responds is decided on the SERVER and nowhere here; this file asks, and prints the answer. |
+| `static/app.js` | Fetch, state, and all rendering. Vanilla JS, no framework. Nine lists drill a row down into the rest of what its read already carried; the shared half of that is the "expandable detail" section near the top — `state.open`, `expandRow()`, `detailGrid()`, `prose()`, `paint()`, `expander()`. Expansion keys are namespaced per panel, because one flat set would let a mail id and a rig name mean the same row. It also carries the console's **one renderer** — `planBlocks()`/`planNodes()` in the "plans" section, which turns an agent's `design` field into a document: markdown headings, emphasis, links, tables, blockquotes, rules, nested lists and fenced code that keeps its language, plus the caps headings and hanging-indent numbered states this town's agents were writing first. It is hand-rolled and stays hand-rolled (a markdown dependency breaks constraint 1) and it stays on the *client* (a second server-side markup generator is what `graph.py`'s header asks not to have). **It builds DOM nodes and never a string of markup** — see the next section. The "diagrams" section below it is where the one vendored dependency lives: it loads mermaid on the first ```mermaid fence, rebuilds the SVG that comes back through its own allowlist, and puts it in a shadow root. The section under that is the review (gc-ljj): one flattener (`rvIndex`) that both takes a quote and finds it again, the three placements a note can end up in, and note cards built through the same `pel()` allowlist as the plan — because a note round-trips through the database and comes back untrusted. And the section under THAT is the questions (gc-cgp): `qBlocks()`, the console's only definition of what a question in a plan IS — a recognition pass over blocks `planBlocks()` already produced rather than a branch inside it, which is what lets the same code read a snippet from a plan nobody has open for the cross-plan list, with no second parser anywhere and none on the server. The cards it draws go through `pel()` for the review's reason twice over: the question and every option are an agent's words, on controls, on a page that can dispatch. `planStanding()` is over in the plans section and is the other end of `close.py`'s format (gc-43d) — the one place in this project a format is parsed in two languages, which is why it is a single anchored regex and is named at both ends. `sendFromPane()` is where a review pass actually goes out (gc-v9x): three records and a mail, in that order, each one flagged on the form so a failure at any step never writes an earlier one twice — and `qStillOpen()` beside the questions, which counts what this plan still asks off the same cross-plan list the index draws, so the responder is told what the operator has not decided. Who responds is decided on the SERVER and nowhere here; this file asks, and prints the answer. The "journey" section beside those is gc-ovv's, and it is derivation rather than rendering: `planJourney()` joins the `backlog` bead, the leased `history` and the `mq` read into seven phases, each carrying the trace it was read from and, where there is none, saying so — three kinds of ignorance (a comment read that failed, a version history not in hand, a merge queue that could not be reached) are kept apart from the absence of the thing itself. |
 | `static/app.css` | Themes via `:root` custom properties + `:root[data-theme="light"]`. |
 | `start.sh` | Restart helper; `--lan` binds `0.0.0.0` and prints a tokenized URL. |
 
@@ -960,6 +1008,17 @@ Two rules follow from that:
   not written out. And note what was *not* touched for this bead: `ba-30`, `ba-34` and
   `ma-12` already had OPEN QUESTIONS sections, and they are the proof that a plan written
   before this existed becomes answerable without anybody rewriting it.
+- **`ba-33` and `ba-29` are one fixture, not two beads** (gc-ovv), and they are the only
+  place the journey strip's hardest distinction can be checked without a town. Both are
+  closed, both carry gt's own `MR created:` back-link comment, and both were built and
+  submitted — what separates them is the `mq` fixture: ba-33's merge request is still in
+  billing_api's queue and ba-29's is not, so one reads IN REVIEW and the other MERGED.
+  That is exactly the difference `gt done` destroys by closing a bead at submission time,
+  and it is invisible in anything either bead says about itself. The `mq` fixture's third
+  rig is the other half: mobile_app is parked, its queue cannot be READ, and a queue
+  nobody could read must produce "not known" rather than promoting a closed bead to
+  merged. `ba-30` carries the `research` label for the same reason — it is the only way to
+  reach the "asked for, and nothing records the answer" phase.
 - **Three prose fixtures are the plan renderer's test suite, and none is decoration.**
   `ba-30` is the shape agents were writing before markdown — caps headings, numbered states
   with hanging indents, a fenced fragment — and it is what catches a markdown change that

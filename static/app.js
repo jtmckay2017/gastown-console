@@ -135,6 +135,11 @@ const state = {
   plansq: "", plansRig: "all", plansStatus: "reading",
   plan: null, planData: null, planLanded: null, planChange: null,
   planNote: "", planBad: false, planAt: "", planRaw: false,
+  // Whether the journey strip is showing what it read to reach its verdict (gc-ovv).
+  // A property of the reader like `planRaw` above it and for the same reason: somebody
+  // who distrusts one derived phase distrusts the next plan's too, so it survives
+  // picking a different plan and is only ever changed by a press.
+  planWhy: false,
   // The review in hand on the open plan (gc-ljj): `notes` are marked passages with a
   // sentence written against each, `draft` is the one being written right now, and `sel`
   // is the passage the selection bar is offering. All of it is per plan and none of it
@@ -5556,11 +5561,13 @@ function plansDocHtml(m, back = new Map()) {
     ? "Exactly as it is stored — markdown unrendered."
     : "Rendered from markdown. Open the source to check it."}</span>
       </div>
-      <!-- A signpost, not a summary. The history is below the whole plan, which is
-           where reference material belongs — but a plan runs to fourteen kilobytes and
-           nobody scrolls one to find out whether there is a retraction underneath it.
-           So the count is up here and the button goes there. -->
-      ${histLine()}
+      <!-- WHERE IS THIS, AND HOW SETTLED IS IT (gc-ovv) — the two things you want
+           about a plan before you have read a word of it, so they are above it rather
+           than under it. The bar is one bead's whole journey, every phase of it derived
+           from a trace something else already writes; the line inside it carries the
+           revision count and the signpost down to the history, which is where reference
+           material belongs but which nobody scrolls fourteen kilobytes to discover. -->
+      ${planJourneyHtml(b)}
       <!-- The whole of the operator's loop, always live and the same block the Board's
            pane carries (beadActs): ask an agent to revise this, revise it yourself, or —
            on a console bound to this machine — approve it and put an agent on it. All of
@@ -5702,7 +5709,8 @@ function paintPlansDoc(m, back) {
   const was = d && (d.form ? `f:${d.form}` : d.mmd ? `m:${d.mmd}`
     : d.rvact ? `v:${d.rvact}:${d.rv || ""}`
       : d.qact ? `q:${d.qact}:${d.q || ""}:${d.qi || ""}`
-        : d.pre ? `p:${d.pre}` : d.planRaw ? "r:1" : "");
+        : d.pre ? `p:${d.pre}`
+          : d.planRaw ? "r:1" : d.jrn ? "j:1" : "");
   // The two kinds of box on this tab whose CURSOR matters as well as their focus: the
   // review's note, and an answer to an open question. The 8s poll is held off while
   // either is being written in (see renderPlans), but a diagram settling or the theme
@@ -5747,12 +5755,14 @@ function paintPlansDoc(m, back) {
   }
   if (was) {
     restore($$("#plans-doc [data-form], #plans-doc [data-mmd], #plans-doc [data-rvact], "
-      + "#plans-doc [data-qact], #plans-doc [data-pre], #plans-doc [data-plan-raw]")
+      + "#plans-doc [data-qact], #plans-doc [data-pre], #plans-doc [data-plan-raw], "
+      + "#plans-doc [data-jrn]")
       .find((n) => (n.dataset.form ? `f:${n.dataset.form}`
         : n.dataset.mmd ? `m:${n.dataset.mmd}`
           : n.dataset.rvact ? `v:${n.dataset.rvact}:${n.dataset.rv || ""}`
             : n.dataset.qact ? `q:${n.dataset.qact}:${n.dataset.q || ""}:${n.dataset.qi || ""}`
-              : n.dataset.pre ? `p:${n.dataset.pre}` : "r:1") === was));
+              : n.dataset.pre ? `p:${n.dataset.pre}`
+                : n.dataset.jrn ? "j:1" : "r:1") === was));
   }
   // Last, because it is the one thing here that is allowed to MOVE the page: somebody
   // pressed a row in the cross-plan list asking to be taken to this question.
@@ -7429,6 +7439,12 @@ const DEC_KINDS = {
     reads: "is this console's own record of who was sent to answer a review" },
   "response-failed": { label: "Response, nobody woken", cls: "bad",
     reads: "is this console's record of a response nobody was woken for" },
+  // Not a guess either, and not this console's writing: gt's own back-link from a bead
+  // to the merge request its work went out as (gc-ovv). It was already in this list,
+  // labelled Note, which is what an exact fact should never be labelled — and it is the
+  // only durable evidence a bead ever reached review, since the merge request itself is
+  // a wisp and gets compacted away.
+  mr: { label: "Submitted to merge", cls: "ok", reads: "" },
   note: { label: "Note", cls: "", reads: "" },
 };
 const decKind = (k) => DEC_KINDS[k] || { label: k, cls: "" };
@@ -7471,15 +7487,476 @@ function histSummary(h) {
   return { text: `${parts.join(" · ")}.` };
 }
 
-/** The signpost in the plan's header. A button rather than an anchor: it moves focus as
-    well as the page, so a keyboard reader arrives IN the history rather than somewhere
-    above it with the scroll position changed under them. */
+/** The signpost that sits inside the journey strip. A button rather than an anchor: it
+    moves focus as well as the page, so a keyboard reader arrives IN the history rather
+    than somewhere above it with the scroll position changed under them.
+
+    It says the revision count, which is half of what gc-ovv asks the strip for — and it
+    is the SAME sentence histSummary() computes for no second reason. "Revised 4 times"
+    written twice, four lines apart, is two numbers that can disagree. */
 function histLine() {
   const s = histSummary(planHistory());
   return `<p class="plan-hist-line${s.bad ? " is-bad" : ""}">
     <span>${esc(s.text)}</span>
     <button type="button" class="btn small" data-hist-jump="1">Read the history</button>
   </p>`;
+}
+
+/* ---- one bead's whole journey (gc-ovv) ----
+
+   THE BAR THAT WAS NEARLY BUILT WAS THE WRONG BAR. The obvious progress bar in this
+   town is over a formula's steps — load-context, branch-setup, implement, commit,
+   self-review, submit — and the operator said no to it in one sentence: "those steps
+   you listed look like nothing to do with planning or research. just want to follow one
+   bead during its journey easily through the process". He is right. Those steps are
+   mol-polecat-work's, they are the IMPLEMENTATION phase only, and a bar over them reads
+   0% for a bead that has been planned, argued over and decided, then jumps to 100% the
+   moment it merges. The formula's steps are a fine sub-detail INSIDE building; they are
+   not the journey. (Note also that mol-polecat-work-verified has never run once, so a
+   bar keyed to one formula's step list would be showing the wrong steps today and
+   nobody would notice.)
+
+   NOTHING IS HAND-MAINTAINED. There is no phase field and this file does not propose
+   one: every phase below is reconstructed from a trace something else already writes,
+   because a derived view cannot drift from reality and a hand-kept status field always
+   eventually does — which is the pattern this town spent two days removing from the
+   game. The price of that is that some phases cannot be known, and this strip says so
+   in words rather than drawing a confident guess.
+
+   WHAT EACH PHASE IS READ FROM, and every one of them is somebody else's write:
+
+     filed       created_at. The one phase that is always true.
+     planned     a design or acceptance criteria exists (the `backlog` read's own
+                 definition of a plan), dated from the version that first wrote one.
+     researched  SEE BELOW. It is the one phase with no trace of its own.
+     decided     a comment the history read classified as a decision, a retraction, a
+                 review or this console's own approval — gc-tmj's classifier, reused
+                 rather than re-derived.
+     building    hooked or in_progress, or an assignee, whichever came first in the
+                 version history.
+     in review   gt writes "MR created: <wisp>" on the bead when work is submitted, and
+                 that comment is permanent where the merge request itself is compacted
+                 away. history.py recognises it; this reads the result.
+     merged      the hard one — see the paragraph after next.
+
+   RESEARCHED CAN ONLY EVER BE HALF-KNOWN, and saying which half is the honest answer.
+   mol-idea-to-plan's research step instructs in as many words: "Write the findings into
+   the plan beside the decision they inform, not in a separate document nobody opens."
+   So a finished research pass is indistinguishable from any other paragraph an agent
+   wrote — there is nothing to read. What IS visible is that research was ASKED for,
+   which is exactly the formula's own two triggers: a `research` label on the bead, or
+   RESEARCH: / "needs research" written into the plan. So the phase is drawn as skipped
+   when nobody asked (which is the common case, and is a real answer rather than a gap),
+   and as not-known when somebody did. It is never drawn as done. gc-ovv asked for that
+   determination and for a proposal if it came back empty; the proposal is filed as its
+   own bead, because what the research step should write is a change to that formula and
+   not to this console.
+
+   MERGED IS NOT ON THE BEAD AT ALL, which is the trap this strip exists to avoid
+   walking into. `gt done` CLOSES the source bead at the moment work is submitted, not
+   when it lands — measured on gc-8v0: closed_at 00:03, the refinery still holding it at
+   00:26. So closed_at means "the worker finished", and a bar that read it as "merged"
+   would tell an operator their work had landed while it sat in a queue. The queue is
+   the only thing that knows, so the `mq` read asks it, and the three answers stay apart:
+   a merge request still in the queue is IN REVIEW, a closed bead whose merge request has
+   left it is MERGED, and a queue that could not be read is NOT KNOWN — never merged by
+   default. A bead closed with no merge request at all never went through the queue, and
+   the strip says that instead of inventing a merge for it.
+
+   AND A PHASE THAT NEVER HAPPENED IS NOT A PHASE THAT IS PENDING. That distinction is
+   most of what makes this readable: a bug found in a playtest goes filed -> building ->
+   merged and must not look 60% stalled forever. So the phases are placed against the
+   FRONTIER — the furthest one reached — and anything behind it with no trace reads
+   "skipped" (it did not happen here) while anything ahead of it reads "not yet". */
+
+/* The phases, in the order work moves in. `key` is what the code joins on and `label`
+   is the only thing on the page — there is no third spelling. */
+const JOURNEY = [
+  ["filed", "Filed"],
+  ["planned", "Planned"],
+  ["researched", "Researched"],
+  ["decided", "Decided"],
+  ["building", "Building"],
+  ["review", "In review"],
+  ["merged", "Merged"],
+];
+/* The five states a phase can be in, and the word for each. The word is not decoration:
+   the glyph is aria-hidden and the colour is a class, so this is the only telling of a
+   phase's state that a screen reader or a reader who cannot see colour actually gets. */
+const JRN_STATES = {
+  done: { word: "done", glyph: "✓" },
+  now: { word: "now", glyph: "●" },
+  skipped: { word: "skipped", glyph: "–" },
+  pending: { word: "not yet", glyph: "○" },
+  unknown: { word: "not known", glyph: "?" },
+};
+/* A comment that records a CHOICE ABOUT THE PLAN. gc-tmj's classifier has already sorted
+   every comment; this is the subset that means somebody decided something, and the line
+   it draws is worth stating because that list keeps growing:
+
+     in    a decision, a retraction, a review, an answer to a question the plan asked
+           (gc-cgp's own argument is that an answer IS the decision the plan was waiting
+           for), an approval, and a closure (gc-43d — the loudest decision a plan gets).
+     out   a response dispatch (gc-v9x) and gt's merge-request back-link. Those record
+           that something was STARTED or SUBMITTED, not what was chosen, and the phases
+           further along the bar are where they belong.
+
+   The two "-failed" kinds are in for the same reason: the decision was made, and that
+   the console then failed to act on it is a later phase's problem, not this one's. A
+   kind this set has never heard of falls through as not-a-decision, which is the safe
+   direction — it under-claims rather than inventing a decision nobody made. */
+const JRN_DECIDING = new Set(["decision", "retracted", "review", "answer", "approval",
+  "approval-failed", "closure", "closure-failed"]);
+/* A bead somebody has picked up. `hooked` leads for the reason flight.py's list does:
+   `gt sling` writes hooked and nothing on that path ever writes in_progress. */
+const JRN_WORKING = new Set(["hooked", "in_progress"]);
+/* The second of mol-idea-to-plan's two triggers for research, read out of the plan
+   itself. The first is the `research` label. */
+const JRN_RESEARCH = /(^|[^a-z])RESEARCH:|needs? research/i;
+
+/** The open plan's merge queue, or why there is none to read. Five answers, and the
+    difference between the last three is the whole reason this is a function: an empty
+    queue promotes a closed bead to merged, and the other two must never. */
+function jrnQueue(rig) {
+  const p = panel("mq");
+  if (p.data == null && p.loading) return { state: "waiting" };
+  const rigs = (p.data || {}).rigs;
+  if (!rigs) return { state: "error", error: p.error || "the merge queue has not been read" };
+  const r = rigs[rig];
+  // The town's own beads repo is not a rig and has no merge queue at all, so a plan in
+  // it gets "there is no queue to read" rather than "the queue is empty".
+  if (!r) return { state: "none" };
+  if (r.error) return { state: "error", error: r.error };
+  return { state: "ok", mrs: r.mrs || {} };
+}
+
+/** The oldest version that satisfies `hit`. Versions arrive newest first, so "when did
+    this first happen" is a walk backwards through the list — and the answer is only as
+    old as the reading: a truncated history (history.py MAX_COMMITS) can have had the
+    event fall off the end, which is why every caller treats a miss as "no date" rather
+    than as "it never happened". */
+function jrnFirst(vers, hit) {
+  for (let i = vers.length - 1; i >= 0; i -= 1) if (hit(vers[i])) return vers[i];
+  return null;
+}
+
+/** Whether a version is the one that first wrote a plan. Only `new` counts — a diff
+    that reworded a design says the design was already there, one revision earlier at
+    least, and dating the plan from a rewrite of it would be a worse answer than none. */
+const jrnWrote = (v) => (v.first
+  ? (v.written || []).some((k) => k === "design" || k === "acceptance")
+  : ["design", "acceptance"].some((k) => ((v.diffs || {})[k] || {}).kind === "new"));
+
+/** Whether a version shows the bead in somebody's hands. BOTH sides of a value diff
+    count, and that is not a detail: the version that closes a bead reads
+    `status: in_progress -> closed`, so a check that only looked at `now` would decide
+    that a bead which was worked and finished had never been worked at all. It happened
+    on the first fixture this was pointed at. */
+const jrnPicked = (v) => (v.first
+  ? JRN_WORKING.has(String((v.values || {}).status || "")) || !!(v.values || {}).assignee
+  : ["was", "now"].some((side) => JRN_WORKING.has(String(((v.diffs || {}).status || {})[side] || ""))
+    || !!((v.diffs || {}).assignee || {})[side]));
+
+/** Why the last phase says what it says. It is its own function because it is the one
+    phase with six answers and the one it is easiest to get quietly wrong: five of these
+    six are "no" or "not known", and the console arrives at "merged" only when a queue
+    it could actually read has stopped holding the merge request. */
+function jrnMergedWhy(b, f) {
+  if (!f.closed) return "This bead is not closed.";
+  if (!f.decOk && !f.reviewed) {
+    return "Closed — but the comments on it could not be read, and the record that its "
+      + "work went out as a merge request is a comment. Whether anything merged is not "
+      + "known.";
+  }
+  if (!f.reviewed) {
+    return "Closed without ever going through a merge queue"
+      + (b.close_reason ? ` — “${b.close_reason}”.` : ".")
+      + " Plenty of beads end this way and it is not a fault; there is simply nothing "
+      + "here that merged.";
+  }
+  if (f.open) {
+    return "Closed, but its merge request is still in the queue. gt done closes a bead "
+      + "when the work is SUBMITTED, so closed does not mean merged.";
+  }
+  if (f.queueSaid) {
+    return `Closed ${when(b.closed_at)}, and ${b.rig}'s merge queue no longer holds its `
+      + "merge request.";
+  }
+  const why = f.q.state === "none" ? "is not one this console reads"
+    : f.q.state === "waiting" ? "has not been read yet"
+      : `could not be read: ${f.q.error}`;
+  return `Closed — but ${b.rig}'s merge queue ${why}, so whether it merged is not known.`;
+}
+
+/** Every phase of the open plan's journey, as
+    [{key, label, state, at, why}] — `why` being the trace it was read from, in a
+    sentence, because a derived phase nobody can check is a phase nobody should believe.
+
+    It answers for a plan with NO history read at all (the seconds after picking one, and
+    every plan in a town whose lease has not landed), for one whose comments failed and
+    whose versions did not, and for a rig with no merge queue. Those are three different
+    kinds of ignorance and the strip draws all three as "not known" rather than as an
+    absence of the thing itself. */
+function planJourney(b) {
+  const h = planHistory();
+  const e = h.state === "ok" ? h.entry : null;
+  const vers = (e && e.versions) || [];
+  // The versions half and the comments half fail separately — see history._plan() — so
+  // "can I trust an absence here" has to be asked of each of them on its own.
+  const versOk = !!e && !e.error;
+  const decOk = !!e && !e.decisionsError;
+  const said = (e && e.decisions) || [];
+  const prose = (state.planData && state.planData.key === planKey()
+    && state.planData.data) || null;
+  const closed = isClosed(b);
+  const q = jrnQueue(b.rig);
+
+  // -- planned
+  const wrote = jrnFirst(vers, jrnWrote);
+  const planned = !!b.plan || !!(prose && (prose.design || prose.acceptance));
+
+  // -- researched. Never "done": see the header.
+  const labelled = (b.labels || []).some((l) => String(l).toLowerCase() === "research");
+  const inPlan = !!prose && JRN_RESEARCH.test(["design", "acceptance", "desc", "notes"]
+    .map((k) => prose[k] || "").join("\n"));
+  const asked = labelled || inPlan;
+
+  // -- decided
+  const decided = said.filter((d) => JRN_DECIDING.has(d.kind));
+  // Oldest last, like every list here: the first decision is the end of the array.
+  const firstDec = decided.length ? decided[decided.length - 1] : null;
+
+  // -- building
+  const picked = jrnFirst(vers, jrnPicked);
+  const building = JRN_WORKING.has(beadStatus(b)) || !!b.assignee || !!picked;
+
+  // -- in review, and merged
+  const mrs = said.filter((d) => d.kind === "mr");
+  const firstMr = mrs.length ? mrs[mrs.length - 1] : null;
+  const open = q.state === "ok" ? (q.mrs[b.id] || null) : null;
+  const reviewed = !!firstMr || !!open;
+  // The queue's answer is only usable when it actually answered. Anything else — a
+  // rig with no queue, a rig whose refinery is down, a panel that has not landed —
+  // leaves "has it merged" unknown rather than true.
+  const queueSaid = q.state === "ok";
+  const merged = closed && reviewed && queueSaid && !open;
+
+  const phases = {
+    filed: { on: true, at: b.created_at,
+      why: "Every bead is filed. This one was created "
+        + `${when(b.created_at) || "at an unrecorded time"}.` },
+    planned: {
+      on: planned,
+      at: wrote ? wrote.at : "",
+      why: planned
+        ? ("A design or acceptance criteria is written on this bead, which is what this "
+          + "console means by a plan." + (wrote ? "" : versOk
+            ? " The version that first wrote one is further back than the history read "
+              + "goes, so the date is not in hand."
+            : " When it was written is not known — the version history could not be read."))
+        : "Nothing is written in the design or the acceptance criteria.",
+    },
+    researched: {
+      on: false,
+      known: !asked,
+      at: "",
+      why: asked
+        ? ("Research was asked for — " + (labelled
+          ? "this bead carries the “research” label."
+          : "the plan asks for it in writing.")
+          + " Whether it happened is NOT recorded anywhere: the step that runs it is "
+          + "told to write its findings into the plan beside the decision they inform, "
+          + "so a finished research pass reads as ordinary prose. The console will not "
+          + "guess either way.")
+        : "Nobody asked for research on this one: no “research” label, and nothing in "
+          + "the plan asks for any. It is opt-in by design, so this is an answer rather "
+          + "than a gap.",
+    },
+    decided: {
+      on: !!firstDec,
+      known: decOk,
+      at: firstDec ? firstDec.at : "",
+      why: !decOk
+        ? "The comments on this bead could not be read, so whether anything was decided "
+          + "is not known."
+        : firstDec
+          // Raw text, like every other `why` here: they are escaped once, at the point
+          // they are drawn (jrnWhyRow), and escaping here would double it.
+          ? `${decided.length} comment${decided.length === 1 ? "" : "s"} on this bead `
+            + `read as a decision. The first was ${firstDec.by || "somebody"}'s: `
+            + `“${firstDec.head}”`
+          : "No comment on this bead records a choice — no decision, retraction, review, "
+            + "answer, approval or closure. Reading comments for that is a guess — see "
+            + "the decision record below the plan for what it read.",
+    },
+    building: {
+      on: building,
+      // A CLOSED bead is the only one that needs its history to answer this. An open
+      // bead nobody has picked up says so on its own face — status and assignee are
+      // this minute's fact and they are enough. A closed one has already passed through
+      // whatever happened to it, so "not yet" would be a lie and only the version
+      // history can say; without one, the console says it does not know.
+      known: building || versOk || !closed,
+      at: picked ? picked.at : "",
+      // The status named here is the bead's CURRENT one, not the one it had at the
+      // version that proves it was picked up — those are different facts and the
+      // sentence says which is which.
+      why: building
+        ? ((picked ? "Picked up at the version dated above. It now reads"
+          : "The bead says so now:")
+          + ` status ${beadStatus(b)}`
+          + (b.assignee ? `, held by ${b.assignee}.` : ", with no assignee on it."))
+        : closed && !versOk
+          ? "This bead is closed and its version history is not in hand, so whether "
+            + "anybody was ever assigned to it is not known."
+          : "Nobody has picked this up: it is not hooked, not in progress, and has no "
+            + "assignee.",
+    },
+    review: {
+      on: reviewed,
+      // The evidence for this phase is a COMMENT, so a comments read that failed — or
+      // has not landed — leaves it unknown rather than false. Saying "nothing was ever
+      // submitted" on the strength of a list nobody could read is the one mistake that
+      // would make the phase after this one lie as well.
+      known: reviewed || decOk,
+      at: firstMr ? firstMr.at : (open ? open.at : ""),
+      why: reviewed
+        ? ((firstMr
+          ? `Its work went out as merge request ${firstMr.mr || "(unnamed)"} — gt writes `
+            + "that on the bead when it submits, and the comment outlives the merge "
+            + "request itself."
+          : "The merge queue is holding a merge request for this bead.")
+          + (open
+            ? ` It is still in ${b.rig}'s queue${open.branch ? `, on ${open.branch}` : ""}.`
+            : queueSaid ? " It is no longer in the queue." : ""))
+        : decOk
+          ? "Nothing on this bead says its work was ever submitted to a merge queue."
+          : "Whether its work was submitted is not known — the comments could not be "
+            + "read, and that comment is where the answer lives.",
+    },
+    merged: {
+      on: merged,
+      // Three ways this is knowable and every other way it is not: the bead is still
+      // open (so it plainly has not merged), or it went through the queue and the queue
+      // answered, or it never went through one AND the comments that would have said so
+      // were readable. Anything else — a failed comments read, a rig whose queue is
+      // down, a panel that has not landed — is ignorance, and ignorance here defaults to
+      // NOT merged, never to merged.
+      known: !closed || (reviewed ? queueSaid : decOk),
+      at: merged ? b.closed_at : "",
+      why: jrnMergedWhy(b, { closed, reviewed, decOk, open, queueSaid, q }),
+    },
+  };
+
+  // The frontier: the furthest phase actually reached. Everything behind it that did
+  // not happen is skipped rather than pending — which is the whole of gc-ovv's second
+  // and third acceptance criteria, and the difference between a playtest bug reading as
+  // finished and reading as 60% stalled forever.
+  const keys = JOURNEY.map(([k]) => k);
+  const front = keys.reduce((n, k, i) => (phases[k].on ? i : n), 0);
+  // A closed bead's journey is over, so a phase AHEAD of the frontier that did not
+  // happen will not happen either — "not yet" would be a promise nobody is keeping. The
+  // exception is the one thing that genuinely still moves under a closed bead: a merge
+  // request still in the queue, which is exactly the state `gt done` leaves behind, so
+  // "merged — not yet" there is a true statement about work in progress.
+  const over = closed && !open;
+  return JOURNEY.map(([key, label], i) => {
+    const p = phases[key];
+    const state_ = p.known === false ? "unknown"
+      : p.on ? (i === front ? "now" : "done")
+        : i < front || over ? "skipped" : "pending";
+    return { key, label, state: state_, at: p.at || "", why: p.why };
+  });
+}
+
+/** The sentence under the bar: where this plan is, and how settled it is. Those are the
+    two questions gc-ovv says you have about any plan, and they are deliberately next to
+    each other — a plan on its sixth revision that is still only "planned" is churning,
+    where a first draft that merged went straight through. */
+function jrnSaid(b, phases) {
+  const now = phases.find((p) => p.state === "now");
+  const unknown = phases.filter((p) => p.state === "unknown");
+  const parts = [];
+  // The one closed bead that is NOT stopped, and the sentence an operator watching their
+  // own work most needs: `gt done` closes a bead the moment it submits, so "closed" here
+  // means the worker finished, not that anything landed. Leading with "Closed" about a
+  // bead whose merge request is sitting in a queue is how somebody concludes their work
+  // is on main when it is not.
+  if (isClosed(b) && now && now.key === "review") {
+    // Plain words, not a code span: this line is text, escaped once and never rendered
+    // as markdown, so backticks in it would arrive on the page as backticks.
+    parts.push(`In review since ${ago(now.at)} — closed when the work was submitted, `
+      + "which is what gt done does, so this has not merged");
+  // A CLOSED bead is otherwise not sitting in the phase the bar marks, and the marker
+  // must not be allowed to imply it is. When the journey did not run all the way to
+  // merged — because it stopped there, or because the console could not read far enough
+  // to say — the closure is the first thing said and the marked phase is named as the
+  // furthest one CONFIRMED rather than as what is happening now.
+  } else if (isClosed(b) && (!now || now.key !== "merged")) {
+    parts.push(`Closed ${ago(b.closed_at) || "at an unrecorded time"}`);
+    if (now) parts.push(`the furthest phase the console can confirm is ${now.label}`);
+  } else if (now) {
+    // "since" is for a phase the bead is sitting IN. The last one is not a place it is
+    // waiting, it is where it stopped, so it gets the plain past tense.
+    const at = now.at ? `${now.key === "merged" ? " " : " since "}${ago(now.at)}` : "";
+    parts.push(now.label + at);
+  } else {
+    parts.push("Nothing has happened to this bead yet");
+  }
+  if (unknown.length) {
+    parts.push(`${listWords(unknown.map((p) => p.label.toLowerCase()))} `
+      + `${unknown.length === 1 ? "is" : "are"} not known`);
+  }
+  return `${parts.join(" · ")}.`;
+}
+
+/** One segment. A list item rather than a button: the whole strip has ONE control under
+    it (the evidence expander), because seven expanders in a row is the wall of tab stops
+    the map's arrow keys exist to avoid, and every segment's own answer is two words
+    long anyway. */
+function jrnItem(p) {
+  const s = JRN_STATES[p.state] || JRN_STATES.pending;
+  return `<li class="jrn jrn-${esc(p.state)}"${p.state === "now" ? ' aria-current="step"' : ""}>
+    <span class="jrn-mark" aria-hidden="true">${s.glyph}</span>
+    <span class="jrn-name">${esc(p.label)}</span>
+    <span class="jrn-state">${esc(s.word)}${p.at ? ` · ${esc(ago(p.at))}` : ""}</span>
+  </li>`;
+}
+
+/** One phase, with what it was read from. This is the recovery path for the strip: every
+    segment above clips its answer to two words, and this is where the whole of it is —
+    reachable by a real button rather than by a title attribute, like every other clipped
+    thing on this page. */
+function jrnWhyRow(p) {
+  const s = JRN_STATES[p.state] || JRN_STATES.pending;
+  return `<li class="jrn-wrow jrn-${esc(p.state)}">
+    <p class="jrn-whead"><span class="jrn-mark" aria-hidden="true">${s.glyph}</span>
+      <strong>${esc(p.label)}</strong> <span class="badge">${esc(s.word)}</span>
+      ${p.at ? `<span class="muted">${esc(when(p.at))}</span>` : ""}</p>
+    <p class="jrn-wwhy">${esc(p.why)}</p>
+  </li>`;
+}
+
+/** The strip. It sits in the plan's header because it is the thing you want before you
+    have read a word — where is this, and how settled is it. */
+function planJourneyHtml(b) {
+  const phases = planJourney(b);
+  return `<div class="plan-journey">
+    <h3 class="sr-only">This plan's journey</h3>
+    <ol class="jrn-bar">${phases.map(jrnItem).join("")}</ol>
+    <p class="jrn-said">${esc(jrnSaid(b, phases))}</p>
+    ${histLine()}
+    <button type="button" class="btn small jrn-why-btn" data-jrn="1"
+      aria-expanded="${state.planWhy}" aria-controls="plan-journey-why">${
+  state.planWhy ? "Hide what this was read from" : "What this was read from"}</button>
+    ${state.planWhy ? `<div class="jrn-why" id="plan-journey-why">
+      <p class="hist-note muted">No bead records which phase it is in, so every line
+        below is DERIVED from something else's writing — a date, a field, a comment, a
+        merge queue. Nothing here is hand-maintained, and nothing here is a status
+        somebody has to remember to update.</p>
+      <ol class="jrn-why-list">${phases.map(jrnWhyRow).join("")}</ol>
+    </div>` : ""}
+  </div>`;
 }
 
 /** One line of a diff. `<del>`/`<ins>` carry the meaning to a screen reader, the glyph
@@ -7869,6 +8346,14 @@ $("#view-plans").addEventListener("click", (ev) => {
   const mmd = ev.target.closest("[data-mmd]");
   if (mmd) {
     if (!state.mmdSrc.delete(mmd.dataset.mmd)) state.mmdSrc.add(mmd.dataset.mmd);
+    return void paintPlansDoc();
+  }
+  if (ev.target.closest("[data-jrn]")) {
+    // Only the document repaints, like the source toggle below it: what the strip was
+    // read from is checked WHILE reading the plan, often with a form half written under
+    // it, and rebuilding that form to open an expander in the header would be the same
+    // fault gc-m2f is about.
+    state.planWhy = !state.planWhy;
     return void paintPlansDoc();
   }
   if (ev.target.closest("[data-plan-raw]")) {

@@ -73,7 +73,13 @@ import graph
 # bars — but they are counted, so the totals still add up to what the database holds.
 SKIP_TYPES = {"convoy", "molecule", "rig"}
 KEEP = ("id", "title", "status", "priority", "issue_type", "assignee", "parent",
-        "created_at", "updated_at", "closed_at", "close_reason")
+        "created_at", "updated_at", "closed_at", "close_reason", "labels")
+# Labels are here for one reason and it is worth writing down, because they are the
+# only field in that tuple nothing draws: `research` on a bead is one of the two ways
+# mol-idea-to-plan says research gets asked for, and the journey strip (gc-ovv) has no
+# other way to tell "nobody wanted research on this" from "somebody asked and nothing
+# recorded the answer". Most beads carry none and _project() drops an empty list, so
+# the cost is a few hundred bytes on the largest panel rather than a field per bead.
 # Agent-authored prose runs to paragraphs. Long enough to carry the argument, short
 # enough that a few hundred of them are not the snapshot.
 CLIP = 400
@@ -249,6 +255,9 @@ def _project(bead, with_desc, kids=None):
     out["assignee"] = str(out["assignee"] or "").strip()
     out["status"] = str(out["status"] or "").strip().lower()
     out["issue_type"] = str(out["issue_type"] or "").strip()
+    # `bd` sends these as a list of strings, or omits the key entirely on a bead with
+    # none. Normalised to strings here so nothing downstream has to wonder.
+    out["labels"] = [str(v).strip() for v in (out.get("labels") or []) if str(v).strip()]
     # Drawn as a P-badge, so anything that is not a number is no badge at all rather
     # than a "Pnull".
     if not isinstance(out["priority"], int) or isinstance(out["priority"], bool):
