@@ -29,6 +29,7 @@ import latest
 import models
 import panes
 import queued
+import review
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 ENV = dict(os.environ, PATH="/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", ""))
@@ -379,6 +380,40 @@ def run_latest(body, _client):
     return payload, code
 
 
+def review_plan(body, client):
+    """One review pass recorded on one bead — the operator's markup of a plan, with the
+    passage each note is about quoted inside it (gc-ljj). Same seam as the two writes
+    above: review.py owns every judgement (what a note may say, what the record looks
+    like), history.py owns the shape of the cache the answer lands in, and this folds one
+    into the other.
+
+    It reads the BACKLOG panel and patches the HISTORY one, which is the only place in
+    this file those two come apart — and it is right that they do. What bounds the write
+    is the backlog read, because that is what says which beads the console has drawn;
+    where the answer belongs is the history read, because that is where a bead's comments
+    live. The client address comes off the connection for the same reason dispatch's
+    does: it goes into the record, and a record of what the sender said about itself is
+    not one.
+
+    Blocking, like every other write here, and for the reason CLAUDE.md gives: somebody
+    pressed Send and is owed an answer about whether it landed before the mail that
+    follows it goes anywhere."""
+    with _guard:
+        panel = _cache["backlog"]["data"]
+    repos = [] if DEMO else beads.repos(_status(), TOWN)
+    payload, code = review.apply(body, repos, panel, DEMO, client)
+    if code != 200:
+        return payload, code
+    with _guard:
+        hist = _cache["history"]["data"]
+    patched = history.apply_review(hist, payload["rig"], payload["id"], payload["comment"])
+    with _guard:
+        if _cache["history"]["data"] is hist:
+            _cache["history"]["data"] = patched
+    mark_due("history")
+    return payload, code
+
+
 def write_bead(action, body):
     """One bead write, and the one thing a handler has to do around it: fold the answer
     into the panel it came from. edit.py owns the write and every judgement in it — what
@@ -426,6 +461,12 @@ WRITE_ACTIONS = {
     "bead-new": lambda body, _client: write_bead("new", body),
     "bead-edit": lambda body, _client: write_bead("edit", body),
     "bead-link": lambda body, _client: write_bead("link", body),
+    # The sixth, and the smallest (gc-ljj): one append-only comment carrying a human's
+    # markup of a plan. It is here rather than beside the two loopback-only rows below
+    # because it starts nothing and destroys nothing — it cannot close, reassign, delete
+    # or dispatch a bead, and every field an agent or an operator writes a plan in is
+    # untouched by it. Read review.py's header before adding to it.
+    "bead-review": review_plan,
 }
 
 

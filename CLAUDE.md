@@ -186,7 +186,11 @@ above it: check a change against every line here before you claim it is done.
   prose under the fold); a card that clips and opens a pane (`.bcard-title` →
   `paneHtml()`); a diagram node that clips and reads out (`graph.py` `_node()` →
   `paintRead()` in `app.js`). Where something still clips, the CSS rule says which of
-  those is its recovery path — keep that comment true. A `.prose-box` is the far side of
+  those is its recovery path — keep that comment true. A **review note** is the first
+  shape once more (gc-ljj) rather than a fifth: a highlighted passage is a colour, so the
+  note card under the block repeats the quote in words, in a box that scrolls and carries
+  `tabindex="0"`, and the "Comment on this" control that puts one there is drawn plainly
+  in markup mode rather than appearing under a pointer. A `.prose-box` is the far side of
   the first shape: it scrolls rather than clips, and carries `tabindex="0"` so that
   scroll belongs to the keyboard too, not only to a wheel. A **mermaid diagram** is the
   first shape again rather than a fourth (gc-8v0): the picture is `role="img"` with a name
@@ -257,16 +261,29 @@ unfinished feature.
 | `bead-new` | `bd create` in the rig's own repo | `edit.py` | anywhere |
 | `bead-edit` | `bd update` — title, type, priority, description, design, acceptance, notes | `edit.py` | anywhere |
 | `bead-link` | `bd dep add`, or `bd update --parent` | `edit.py` | anywhere |
+| `bead-review` | `bd comment` — a human's markup of a plan, each note quoting its passage | `review.py` | anywhere |
 | `dispatch` | `bd comment`, then `gt sling` | `dispatch.py` | **the loopback only** |
 | `run-latest` | `git fetch`, `git merge --ff-only`, then the rig's declared steps | `latest.py` | **the loopback only** |
 
 Two *surfaces* open these forms — the Board tab's pane and the Plans tab — and that is a
-front-end fact, not a fifth and sixth endpoint. `HOSTS` in `app.js` is the whole of the
+front-end fact, not a seventh and eighth endpoint. `HOSTS` in `app.js` is the whole of the
 difference between them (which element the form paints into, what repaints around it,
 which bead it opens on, and the words on its four buttons); everything below it — what is
 sent, what a conflict is, how a refusal is spoken — is one implementation that does not
 know which tab it is on. Keep it that way: a second copy of the conflict handling is a
 second thing to get wrong about somebody else's writing.
+
+**The sixth row is the smallest thing in this table and it is still a decision** (gc-ljj).
+`bead-review` appends ONE comment carrying the operator's markup of a plan — several notes,
+each quoting the passage it was written against. It is in this table rather than beside the
+two loopback-only rows because it adds nothing to what the console can destroy: a comment is
+append-only, it touches no field an agent or an operator writes a plan in (which is also why
+it cannot invalidate `dispatch`'s pin the way a write to `notes` would), and it is bounded by
+the same two checks as the three above it — a rig the `backlog` read carried, and a bead that
+rig's block carried. It starts nothing: the mail that wakes the agent is the send that
+already existed, posted separately and second, so "a review reached somebody" is still the
+one write that has always meant that. Read `review.py`'s header before touching the format —
+`history.py` parses it back, so it is a contract between two files rather than a string.
 
 **All five writes are on both surfaces, `dispatch` included** (gc-d6t), out of one block —
 `beadActs()`. gc-e71 left the approval on the Board only, on the reasoning that approving
@@ -491,6 +508,7 @@ Other things not to erode:
 | `panes.py` | Two reads off the same tmux screens. `panes`: what each agent is *doing*, one summary line per session — `gt`'s `state` field means "has a bead on its hook", not "is working", so this is the console's only source of activity. `watch`: one agent's *whole* screen, for the live terminal view, and only while somebody has that view open. |
 | `beads.py` | The one way to run `bd` — reads (`run_bd`, `show`, `comments`, `history`) and writes (`write`) alike. Owns repo discovery and the invocation, because a `bd` call against the wrong directory answers "nothing" instead of failing — see the section above. |
 | `edit.py` | The bead writes: create, edit, link. Owns what may be written, what a conflict is, and the re-read that makes "saved" mean the store agrees. Allowed to be slow on a request path, and the header says why. Its `values`/`norm`/`carried`/`done`/`no` are public because `dispatch.py` answers in the same shape — one payload shape for the pane, not two. |
+| `review.py` | The sixth write, and the smallest: one `bd comment` carrying a human's review of a plan, each note quoting the passage it is about. Owns the record's FORMAT — written here, parsed back in `history.py`, which is why that is an import and not a second copy of a marker — and every bound on what a note may say. It mails nothing: the send beside it is `POST /api/mail`, unchanged and posted second. |
 | `dispatch.py` | The fifth write, and the only one that *starts* something: approve a plan, record the approval, `gt sling`. Loopback only. Owns all four guards and its own `gt` invocation, because `gt sling` answers in prose rather than JSON and a write wants its failure text. Read its header before changing a line of it — every paragraph in there is a decision somebody already argued through. |
 | `latest.py` | The `latest` read and the `run-latest` write: what each rig declares "the latest, running" means, and the detached runner that does it. Loopback only. The one write that does not block on its own work — the job is a second process, in its own session, with its state on disk, which is what lets the console's own rig restart the console and still have the finished run to show afterwards. Owns the fast-forward safety for every rig, because that is the part nobody should be writing twice. |
 | `flight.py` | The `flight` read: every bead that is neither open nor closed, and who holds it. `gt ready` drops a bead the moment it is picked up and no `gt` read carries an agent's work, so this is the only answer to "what is being worked on". One `bd list` per beads repo in town. |
@@ -541,6 +559,40 @@ number above the rows is never the whole answer. Note what this tab does *not* b
 happening right now, and a derived lane here would be a third spelling of a bead's state on a
 tab that asks what was written down.
 
+**And a passage can be marked up and argued with** (gc-ljj). The operator, after reading
+plans here for real: "i need a way to highlight and leave comments and send that. gives
+better context and is more user friendly." Everything else on this tab renders a plan or
+rewrites it; this is the thing an engineer actually does to one — point at a paragraph and
+say why it is wrong. It is a REVIEW and not a reply box: several notes in one pass, held
+in the browser and said out loud to be unsaved, then one Send that records them and wakes
+the agent. Four things about it are decisions rather than implementation:
+
+* **The anchor is the quoted text, never a position.** "Paragraph 4" breaks the moment a
+  plan is edited, and gc-m2f made editing easy on purpose. So a note carries the passage
+  verbatim and is placed by finding it again, with three outcomes the page draws
+  differently and names in words: *anchored* (marked where it sits), *unplaced* (not on
+  screen, but still in the stored field — what the Source toggle and a shut diagram look
+  like), and *stale* (gone from the field entirely, drawn with its original quote). Nothing
+  is ever re-anchored by guessing: a comment silently moved to the wrong paragraph is worse
+  than one that is lost. Both sides of that comparison are flattened by ONE function
+  (`rvIndex`), and the stored side is rendered with the real renderer into a detached
+  element — a quote is taken off the page, where `**a fixed ladder**` is four words.
+* **The store is `bd` comments, one per pass.** Not a new store (nothing survives a
+  session) and not a field (an agent rewriting the plan destroys it — the very loss gc-tmj
+  is about, and `notes` is a field `dispatch` pins). One comment rather than one per note,
+  because a review is one act and every comment is a permanent Dolt commit.
+* **The send is the send that already existed.** `POST /api/mail`, prefilled with the notes
+  and their quotes, posted after the record and separately from it — so waking an agent is
+  still the one write that has ever meant that, and a failed mail says the notes are
+  recorded rather than offering to write them twice.
+* **Two ways in, because one of them is a phone.** Selecting a passage raises a bar docked
+  to the bottom of the viewport; markup mode also puts a plain "Comment on this" button
+  after every block, so a whole paragraph needs no precision at all. Neither is a hover and
+  neither is required.
+
+A recorded review turns up in the decisions list below as well as in place, which is the
+connection gc-tmj's view was for: a comment that changed the plan IS a decision.
+
 **And it shows how the plan got here, and what was decided** (gc-tmj). Everything else on
 this tab draws the plan as it stands now, which is all the `backlog` read carries — so a
 principle proposed on Tuesday and withdrawn on Wednesday appeared nowhere at all, and the
@@ -569,7 +621,7 @@ be done to a bead — edit it, link it, mail an agent about it, approve it and s
 one block (`beadActs()`) drawn identically here and on the Board's pane, so neither tab can
 quietly grow a capability the other one lacks. `HOSTS[…].acts` is the only difference and it
 is only the wording.
-| `static/app.js` | Fetch, state, and all rendering. Vanilla JS, no framework. Nine lists drill a row down into the rest of what its read already carried; the shared half of that is the "expandable detail" section near the top — `state.open`, `expandRow()`, `detailGrid()`, `prose()`, `paint()`, `expander()`. Expansion keys are namespaced per panel, because one flat set would let a mail id and a rig name mean the same row. It also carries the console's **one renderer** — `planBlocks()`/`planNodes()` in the "plans" section, which turns an agent's `design` field into a document: markdown headings, emphasis, links, tables, blockquotes, rules, nested lists and fenced code that keeps its language, plus the caps headings and hanging-indent numbered states this town's agents were writing first. It is hand-rolled and stays hand-rolled (a markdown dependency breaks constraint 1) and it stays on the *client* (a second server-side markup generator is what `graph.py`'s header asks not to have). **It builds DOM nodes and never a string of markup** — see the next section. The "diagrams" section below it is where the one vendored dependency lives: it loads mermaid on the first ```mermaid fence, rebuilds the SVG that comes back through its own allowlist, and puts it in a shadow root. |
+| `static/app.js` | Fetch, state, and all rendering. Vanilla JS, no framework. Nine lists drill a row down into the rest of what its read already carried; the shared half of that is the "expandable detail" section near the top — `state.open`, `expandRow()`, `detailGrid()`, `prose()`, `paint()`, `expander()`. Expansion keys are namespaced per panel, because one flat set would let a mail id and a rig name mean the same row. It also carries the console's **one renderer** — `planBlocks()`/`planNodes()` in the "plans" section, which turns an agent's `design` field into a document: markdown headings, emphasis, links, tables, blockquotes, rules, nested lists and fenced code that keeps its language, plus the caps headings and hanging-indent numbered states this town's agents were writing first. It is hand-rolled and stays hand-rolled (a markdown dependency breaks constraint 1) and it stays on the *client* (a second server-side markup generator is what `graph.py`'s header asks not to have). **It builds DOM nodes and never a string of markup** — see the next section. The "diagrams" section below it is where the one vendored dependency lives: it loads mermaid on the first ```mermaid fence, rebuilds the SVG that comes back through its own allowlist, and puts it in a shadow root. The section under that is the review (gc-ljj): one flattener (`rvIndex`) that both takes a quote and finds it again, the three placements a note can end up in, and note cards built through the same `pel()` allowlist as the plan — because a note round-trips through the database and comes back untrusted. |
 | `static/app.css` | Themes via `:root` custom properties + `:root[data-theme="light"]`. |
 | `start.sh` | Restart helper; `--lan` binds `0.0.0.0` and prints a tokenized URL. |
 
@@ -601,6 +653,13 @@ Two rules follow from that:
   "nothing written down" and not "not carried".
 - **Fixtures must match the real shape of `gt --json` output.** If you change what a renderer
   expects, change `demo.py` in the same commit.
+- **The review fixture is the anchoring test, and it lives in the `history` fixture rather
+  than beside the prose** (gc-ljj), because a recorded review IS a comment. `ba-34` carries
+  one, written by `review.render()` rather than pasted in, with three notes chosen to be
+  three different outcomes: one anchored in `design`, one anchored in `acceptance` (which
+  is what proves a note does not go looking for itself in the wrong field), and one whose
+  passage is no longer in the plan at all — the STALE case, which is the thing gc-ljj is
+  most explicit about and is otherwise unreachable without a town.
 - **Three prose fixtures are the plan renderer's test suite, and none is decoration.**
   `ba-30` is the shape agents were writing before markdown — caps headings, numbered states
   with hanging indents, a fenced fragment — and it is what catches a markdown change that

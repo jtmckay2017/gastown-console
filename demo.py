@@ -5,9 +5,11 @@ import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
+import beads
 import graph
 import history
 import queued
+import review
 
 
 def _ago(**kw):
@@ -791,6 +793,37 @@ def _history():
                  "sixteen seconds of backoff will not fix it; retrying just multiplies "
                  "the noise in their log. Chose to fail fast and surface it instead.",
                  {"hours": 2}),
+                # THE REVIEW CASE (gc-ljj), and it is written by review.render() rather
+                # than pasted in — so a change to the record's format shows up here as a
+                # review that no longer anchors, instead of hiding behind a fixture that
+                # agrees with the old version of it. Three notes, and each one is a
+                # different outcome the Plans tab has to draw:
+                #   1  a passage that IS in ba-34's design, quoted exactly -> anchored,
+                #      marked where it sits, with the note under its block.
+                #   2  a passage against the acceptance criteria, one field over, which
+                #      is what proves a note does not go looking for itself in the wrong
+                #      field.
+                #   3  a passage that is NOT in the plan any more -> STALE, drawn with
+                #      the words it was written against and never re-anchored. That is
+                #      the case gc-ljj is most explicit about, and it is unreachable in
+                #      demo unless a fixture carries it.
+                (beads.ACTOR, review.render([
+                    {"field": "design",
+                     "quote": "Deliveries retry on a fixed ladder rather than a jittered "
+                              "exponential.",
+                     "text": "Say what happens to a delivery already in flight when the "
+                             "ladder is changed under it. Support will be asked this on "
+                             "day one."},
+                    {"field": "acceptance",
+                     "quote": "its owner is mailed once",
+                     "text": "Once ever, or once per parking? A customer with forty dead "
+                             "endpoints reads those two very differently."},
+                    {"field": "design",
+                     "quote": "The queue drains oldest-first and never reorders.",
+                     "text": "This is the sentence I disagreed with — it has since been "
+                             "taken out of the plan, which is why the console shows this "
+                             "note as stale rather than pinning it somewhere new."},
+                ], _ago(minutes=40), "127.0.0.1"), {"minutes": 40}),
             ]),
         },
         # Read against the cap. billing_api commits often enough that `bd history` ran

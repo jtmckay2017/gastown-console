@@ -1464,3 +1464,143 @@ h6.pl-h { font-size: 13px; font-weight: 650; letter-spacing: 0; color: var(--mut
   .plan-text { max-height: 220px; }
   .form-clash .form-actions { flex-basis: auto; }
 }
+
+/* ---------- marking a plan up, and reviewing it (gc-ljj) ----------
+   Everything here is a control or a card that has to be reachable on a phone, so nothing
+   in this block appears on :hover, nothing is revealed by one, and every affordance is
+   either always drawn or drawn because a press turned it on. That is constraint 3, and
+   it is the reason the "comment on this" buttons are plainly visible in markup mode and
+   plainly absent out of it, rather than fading in under a pointer. */
+.plan-review {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px;
+}
+.plan-review-note {
+  flex: 1 1 22ch; font-size: 11.5px; line-height: 1.45; color: var(--muted);
+}
+
+/* The passage, marked where it sits. Colour is never the only telling — the note card
+   under the block repeats the quote in words, so a reader who cannot see this still gets
+   the anchor — and the underline carries it where the wash does not. */
+.rv-mark {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: inherit; border-radius: 3px; padding: 0 1px;
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+/* The button that adds a note to a whole block. Its own line under the block rather than
+   floating beside it: a phone has no room to the right of the measure, and a control
+   that overlaps the text it is about is a control that covers the thing being read. */
+.rv-bar { margin: 6px 0 14px; }
+
+.rv-note {
+  margin: 10px 0 16px; padding: 10px 12px; border: 1px solid var(--border);
+  border-left: 3px solid var(--accent); border-radius: var(--radius-sm);
+  background: var(--surface-2); max-width: 74ch;
+}
+/* Not yet written down anywhere, and said in the border as well as in the words: a
+   dashed edge is the same "this is provisional" this console uses for a blocked bead in
+   the map, and it reads without colour. */
+.rv-note.is-draft { border-left-style: dashed; }
+.rv-note.rv-stale { border-left-color: var(--red); }
+.rv-note.rv-unplaced { border-left-color: var(--muted); }
+.rv-note-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px;
+}
+.rv-note-kind {
+  font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .06em;
+  color: var(--accent);
+}
+.rv-note.rv-stale .rv-note-kind { color: var(--red); }
+.rv-note-who, .rv-note-where { font-size: 11.5px; color: var(--muted); }
+.rv-note-where {
+  padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface-3);
+}
+.rv-note-head .btn { margin-left: auto; }
+/* The passage the note is about. It SCROLLS rather than clips, and carries a tabindex so
+   that scroll belongs to the keyboard too — the same bargain `.prose-box` and every
+   verbatim block on this tab make, and the reason there is no ellipsis here needing a
+   recovery path of its own. */
+.rv-quote {
+  margin: 0 0 8px; padding: 6px 10px; max-height: 140px; overflow: auto;
+  border-left: 2px solid var(--border); background: var(--surface-3);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  font-size: 12.5px; line-height: 1.55; color: var(--muted); white-space: pre-wrap;
+}
+.rv-quote:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.rv-why { margin-bottom: 8px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.rv-note.rv-stale .rv-why { color: var(--text); }
+/* The operator's own sentence, verbatim. `pre-wrap` because it is typed prose with the
+   line breaks the writer put in it, and it is a text node — see rvNoteNode(). */
+.rv-text { font-size: 13.5px; line-height: 1.6; white-space: pre-wrap; }
+
+.rv-draft-box { border-left-style: dashed; background: var(--surface); }
+.rv-draft-text {
+  width: 100%; margin-top: 6px; padding: 8px 10px; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text);
+  font: 13.5px/1.6 var(--sans); resize: vertical;
+}
+.rv-draft-text:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.rv-draft-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+/* The notes that could not be put anywhere on the page. A section of its own under the
+   plan rather than silently dropped: a review that quietly loses a note is the console
+   deciding what the operator said no longer counts. */
+.rv-loose {
+  margin-top: 28px; padding-top: 16px; border-top: 1px dashed var(--border);
+}
+
+/* What one press is about to do, listed in the send form. It is the last thing between
+   writing a review and it becoming permanent, so it says every note rather than a count. */
+.rv-sending {
+  margin: 10px 0 4px; padding: 0; list-style: none; display: grid; gap: 10px;
+  max-height: 320px; overflow: auto;
+}
+.rv-sending li {
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface-2); font-size: 12.5px; line-height: 1.55;
+}
+.rv-sending-where {
+  display: inline-block; margin-bottom: 4px; font-size: 11px; font-weight: 650;
+  text-transform: uppercase; letter-spacing: .06em; color: var(--accent);
+}
+.rv-sending-q { display: block; color: var(--muted); font-style: italic; }
+.rv-sending-t { display: block; margin-top: 4px; white-space: pre-wrap; }
+
+/* A recorded review, opened in the decision record under the plan. Same two elements as
+   the card in the plan above, because it is the same note read in the other place. */
+.hist-review { display: grid; gap: 12px; margin: 10px 0; }
+.hist-rvwhere {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 6px;
+  font-size: 11.5px; color: var(--muted);
+}
+
+/* The offer to comment on the selection. Docked to the bottom of the viewport, where a
+   thumb already is, and a real element in the tab order rather than a bubble chasing a
+   pointer — a widget positioned at a mouse cannot be reached by a keyboard at all. */
+.plans-selbar {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: 14px; z-index: 40;
+  display: flex; align-items: center; gap: 10px; max-width: min(92vw, 640px);
+  padding: 8px 10px 8px 14px; border: 1px solid var(--border);
+  border-radius: 999px; background: var(--surface); box-shadow: var(--shadow);
+}
+.plans-selbar[hidden] { display: none; }
+.plans-selbar-q {
+  flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.plans-selbar .btn { flex: 0 0 auto; }
+
+@media (max-width: 760px) {
+  /* The phone is the screen this feature was asked for from — "he reviews on a phone"
+     — so the tap targets grow and the bar spans the width rather than sitting in the
+     middle of it. The quote in the bar drops to one short line: the passage is already
+     highlighted on the page behind it, and the bar is a button, not a reading surface. */
+  .rv-bar .btn, .rv-draft-acts .btn, .rv-note-head .btn { padding: 9px 14px; }
+  .rv-draft-acts .btn { flex: 1; justify-content: center; }
+  .plans-selbar {
+    left: 8px; right: 8px; transform: none; max-width: none; border-radius: var(--radius);
+  }
+  .rv-note { padding: 9px 10px; }
+  .rv-text { font-size: 14px; }
+}

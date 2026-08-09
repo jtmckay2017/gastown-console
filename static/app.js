@@ -133,6 +133,12 @@ const state = {
   plansq: "", plansRig: "all", plansStatus: "active",
   plan: null, planData: null, planLanded: null, planChange: null,
   planNote: "", planBad: false, planAt: "", planRaw: false,
+  // The review in hand on the open plan (gc-ljj): `notes` are marked passages with a
+  // sentence written against each, `draft` is the one being written right now, and `sel`
+  // is the passage the selection bar is offering. All of it is per plan and none of it
+  // is stored anywhere until Send — a draft review is writing, not a record, and the
+  // page says so rather than implying an autosave that does not exist.
+  review: { on: false, notes: [], draft: null, sel: null, seq: 0 },
   // The `history` panel as fetched on its own, the moment a plan is picked. The steady
   // source is the snapshot — the poll that draws this tab is the poll that renews the
   // lease — but a lease opened a quarter of a second ago is not in the snapshot yet,
@@ -193,6 +199,12 @@ $$(".tab").forEach((t) => {
       // so coming back has to re-open it rather than wait out two polls looking at
       // "reading…" under a plan that was on screen a minute ago.
       if (state.plan) pullPlanHistory();
+    } else if (state.review) {
+      // The selection bar is fixed to the viewport, so it is the one thing on this page
+      // that would otherwise still be visible over a tab it does not belong to. The 8s
+      // poll would take it away on its own; a tab switch is a press and gets an answer.
+      state.review.sel = null;
+      paintSelBar();
     }
   };
 });
@@ -2698,6 +2710,12 @@ function openForm(kind, hostName = "board") {
   // Before anything else, and on both surfaces: everything below this line builds a new
   // state.form, which is how an open one gets discarded along with what is typed in it.
   if (state.form) return void formInTheWay(hostName);
+  // The other half of that rule, and it points the other way (gc-ljj): a half-written
+  // review note is writing too, and every one of these forms is one press from it on the
+  // Plans tab. Same refusal, same reason — opening a form over it would throw it away.
+  if (rvState().draft) {
+    return void rvSays("Keep or cancel the note you are writing first — one at a time.", true);
+  }
   const m = backlogModel("all");
   const h = hostOf(hostName);
   const sel = h.sel();
@@ -2744,7 +2762,15 @@ function openForm(kind, hostName = "board") {
   } else if (kind === "dispatch") {
     fields = { target: (dispatchTargets(b.rig)[0] || [""])[0] };
   } else {
-    fields = { to: b.assignee || "", subject: `${b.id} — ${b.title}`, message: "" };
+    // The review rides out on the send that already exists rather than growing a second
+    // one (gc-ljj). The message is PREFILLED and still editable — the operator can add a
+    // covering sentence, or take one out — and what is recorded on the bead is the notes
+    // themselves, written by the server, so editing the covering letter cannot quietly
+    // change the record of what was said about which passage.
+    const notes = hostName === "plans" ? rvState().notes : [];
+    fields = { to: b.assignee || "",
+      subject: notes.length ? `Review of ${b.id} — ${b.title}` : `${b.id} — ${b.title}`,
+      message: notes.length ? rvMessage(b) : "" };
   }
   state.form = {
     kind,
@@ -2764,6 +2790,12 @@ function openForm(kind, hostName = "board") {
     // dispatch and refused by the server if any of it moved. Only a dispatch has one —
     // an edit pins the fields it writes and nothing else (see `base` and touched()).
     pin: kind === "dispatch" ? pinnedOf(b, prose) : null,
+    // The review this send is carrying, taken as it stood when the form opened. Nothing
+    // can move it while the form is up — reviewClick refuses every press — so this is a
+    // copy for clarity rather than for safety, and `recorded` is what stops a second
+    // press writing the same pass onto the bead twice when only the mail failed.
+    notes: kind === "mail" && hostName === "plans" ? rvState().notes.map((n) => ({ ...n })) : [],
+    recorded: false,
     // Set by the server's own refusal, never guessed at here: a repeat approval, a bead
     // already on a hook, a bead with no plan on it at all.
     reasons: [],
@@ -2922,12 +2954,23 @@ function linkForm(m, f) {
     knows which plan it is being asked about. */
 function mailForm(m, f) {
   const b = m.byId.get(f.id) || {};
+  const n = f.notes.length;
   return `
-    <h3 class="pane-title">Send an agent to this bead</h3>
+    <h3 class="pane-title">${n ? "Send this review" : "Send an agent to this bead"}</h3>
     <div class="pane-id"><span class="mono">${esc(f.id)}</span> ${esc(b.title || "")}</div>
-    <p class="form-hint">Mail wakes the agent it is addressed to. Say what you want
+    ${n ? `<p class="form-hint">Two things happen when you press Send, in this order:
+      the ${esc(n)} note${n === 1 ? "" : "s"} below ${n === 1 ? "is" : "are"} recorded on
+      ${esc(f.id)} as one comment, each quoting the passage it is about — so
+      ${n === 1 ? "it stays" : "they stay"} on the plan and in its decision record — and
+      then this mail wakes the agent. Editing the message changes the covering letter,
+      not what is recorded.</p>
+      <ul class="rv-sending">${f.notes.map((x) => `<li><span class="rv-sending-where">${
+  esc(x.label || "The plan")}</span>${x.quote ? `<span class="rv-sending-q">“${
+  esc(x.quote.length > 120 ? `${x.quote.slice(0, 120)}…` : x.quote)}”</span>` : ""}
+        <span class="rv-sending-t">${esc(x.text)}</span></li>`).join("")}</ul>`
+    : `<p class="form-hint">Mail wakes the agent it is addressed to. Say what you want
       drafted or changed; the bead id travels with it, so it can write the plan onto the
-      bead and you will see it here on the next read.</p>
+      bead and you will see it here on the next read.</p>`}
     ${formField("to", "To", "An agent's address.",
     { value: f.fields.to, list: "agent-addresses", placeholder: "rig/polecats/name" })}
     ${formField("subject", "Subject", "", { value: f.fields.subject })}
@@ -3324,6 +3367,36 @@ async function sendFromPane(f) {
   if (!to || !subject || !message) return void formFails("To, subject and message are all required.");
   f.busy = true; f.err = ""; f.msg = "Sending…";
   paintForm();
+  // The review half of the send, and it goes FIRST on purpose (gc-ljj). The record is
+  // what makes the notes visible on the plan afterwards and what the agent can go back
+  // to; the mail is the nudge that wakes it. A mail that went out about notes nobody
+  // recorded is the pair the wrong way round — the agent would be asked to look at a
+  // plan that says nothing about what it is being asked to look at.
+  if (f.notes.length && !f.recorded) {
+    let j = null;
+    try {
+      const r = await fetch("/api/bead-review", { method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rig: f.rig, id: f.id, notes: f.notes.map(
+          (n) => ({ field: n.field, quote: n.quote, text: n.text })) }) });
+      j = await r.json();
+    } catch (e) {
+      f.busy = false;
+      return void formFails(`The console could not reach the server — ${e.message}. `
+        + "Nothing was recorded and nothing was sent — your notes are still here.");
+    }
+    if (!j || !j.ok) {
+      f.busy = false;
+      return void formFails(`${(j && j.error) || "The review could not be recorded."} `
+        + "Nothing was sent — your notes are still here.");
+    }
+    // Recorded, so they are the bead's now rather than this browser's. Emptying the
+    // review here — before the mail — is what keeps a failed send from offering to
+    // record the same pass a second time.
+    f.recorded = true;
+    state.review.notes = [];
+    load(true);
+  }
   try {
     const r = await fetch("/api/mail", { method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -3331,9 +3404,17 @@ async function sendFromPane(f) {
         message: `${message}\n\n— from the Gas Town console, about ${f.rig} ${f.id}` }) });
     const j = await r.json();
     f.busy = false;
-    if (!j.ok) return void formFails(j.error || "The send failed and said nothing about why.");
+    if (!j.ok) {
+      return void formFails(`${j.error || "The send failed and said nothing about why."}${
+        f.recorded ? ` Your ${f.notes.length} note${f.notes.length === 1 ? " is" : "s are"} `
+          + `recorded on ${f.id} and will not be written again — this is only the mail that `
+          + `did not go, so nobody has been woken about ${f.notes.length === 1 ? "it" : "them"} `
+          + "yet." : ""}`);
+    }
     const h = formHost();
-    h.say(`Sent to ${to}. It will wake and read ${f.id}.`, false);
+    h.say(`Sent to ${to}. It will wake and read ${f.id}.`
+      + (f.recorded ? ` The ${f.notes.length} note${f.notes.length === 1 ? " is" : "s are"} `
+        + "recorded on the bead, each with the passage it is about." : ""), false);
     state.form = null;
     h.repaint();
     load(true);
@@ -3377,8 +3458,8 @@ $("#board-q").oninput = (e) => { state.boardq = e.target.value.toLowerCase(); re
 // a console that can start an agent is a different thing from one that cannot, and the
 // operator should not have to open a tab to find out which one they are looking at.
 if (CAN_DISPATCH) {
-  $("#write-note").textContent = "read-only except mail, the bead editor, approve-and-"
-    + "dispatch and Run the latest (those two, this machine only) — no delete";
+  $("#write-note").textContent = "read-only except mail, the bead editor, plan reviews, "
+    + "approve-and-dispatch and Run the latest (those two, this machine only) — no delete";
 }
 
 // One delegated listener over the whole tab: the board and the pane are both replaced
@@ -3560,13 +3641,23 @@ function backlogLanded() {
    act this comment asks for: a mermaid fence draws as a picture, and a picture needs a
    named, focusable control that shows the text it was drawn from. Nothing in a PLAN's
    text can reach them — every string that lands on one of these is a constant in this
-   file or an id this file computed. */
+   file or an id this file computed.
+
+   `mark`, `textarea`, `label` and the five attributes on the last line are gc-ljj's, and
+   they are the same deliberate act. A review anchors to a QUOTED PASSAGE, so the passage
+   has to be marked where it sits in the plan, and the note written against it is a box
+   that opens in place — both of which are elements built around text this console did
+   not write. They go through pel() rather than beside it precisely because that is the
+   guarantee: the operator's note round-trips through the database and comes back as
+   untrusted input, so it is a text node like every sentence of the plan around it. */
 const PL_TAGS = new Set(["section", "h3", "h4", "h5", "h6", "p", "span", "div", "ul",
   "ol", "li", "pre", "code", "blockquote", "hr", "table", "thead", "tbody", "tr", "th",
-  "td", "a", "strong", "em", "button"]);
+  "td", "a", "strong", "em", "button", "mark", "textarea", "label"]);
 const PL_ATTRS = new Set(["class", "tabindex", "role", "scope", "aria-label",
   "aria-hidden", "href", "target", "rel", "data-lang",
-  "id", "type", "aria-expanded", "aria-controls", "data-mmd"]);
+  "id", "type", "aria-expanded", "aria-controls", "data-mmd",
+  "data-field", "data-rv", "data-rvact", "rows", "for", "placeholder",
+  "aria-describedby", "maxlength"]);
 
 /** One element, allowlisted. Children are Nodes or strings, and a string becomes a TEXT
     node — which is the whole point of the file: there is no path from a plan's text to
@@ -4760,7 +4851,10 @@ function plansProseNodes() {
   const short = new Set(p.clipped || []);
   const frag = document.createDocumentFragment();
   for (const [k, label] of written) {
-    frag.append(pel("section", { class: "plan-sec" }, [
+    // `data-field` is what a review note anchors THROUGH (gc-ljj): a note says which of
+    // the five fields it was written against, so a quote that has left the design does
+    // not go looking for itself in the notes. The value is a constant in this file.
+    frag.append(pel("section", { class: "plan-sec", "data-field": k }, [
       pel("h3", { class: "plan-sec-head" }, [label]),
       short.has(k) ? planClipped() : null,
       state.planRaw
@@ -4821,6 +4915,11 @@ function plansDocHtml(m) {
            them open below, so the plan stays on screen while you write about it, and the
            approval reads the plan it is approving off the same copy. -->
       ${beadActs("plans")}
+      <!-- Reviewing is not a fifth act on that row: the three above describe the bead and
+           the fourth starts an agent, where this one is a MODE the plan is read in. It
+           gets its own line for the same reason the source toggle does — it changes what
+           the document below is, not what happens to the bead. -->
+      ${reviewBar()}
     </header>
     ${planBeat()}
     <div id="plans-prose"></div>`;
@@ -4938,23 +5037,49 @@ function paintPlansDoc(m) {
   // (gc-8v0): a picture that finishes drawing changes how many scrollable blocks are in
   // the document, so the positional key beside it would move under the very repaint
   // that finishing causes.
+  // A review control is keyed by what it is FOR rather than by where it sits (gc-ljj):
+  // the "comment on this" buttons are numbered by block, and a note's controls by the
+  // note's own id, so neither moves when a diagram finishes drawing above them.
   const was = d && (d.form ? `f:${d.form}` : d.mmd ? `m:${d.mmd}`
-    : d.pre ? `p:${d.pre}` : d.planRaw ? "r:1" : "");
+    : d.rvact ? `v:${d.rvact}:${d.rv || ""}` : d.pre ? `p:${d.pre}` : d.planRaw ? "r:1" : "");
+  // The one element on this tab whose CURSOR matters as well as its focus. The 8s poll
+  // is held off while a note is being written (see renderPlans), but a diagram settling
+  // or the theme toggle can still redraw the document under it — and coming back to the
+  // start of what you have typed is the same bug as coming back to an empty box.
+  const at = document.activeElement;
+  const caret = at && at.id === "rv-draft" ? [at.selectionStart, at.selectionEnd] : null;
   el.innerHTML = plansDocHtml(m || backlogModel("all"));
   $("#plans-prose")?.append(plansProseNodes());
-  $$("#plans-doc .pl-pre, #plans-doc .pl-tw, #plans-doc .pl-mmd-box")
+  // After the plan is in the document and before the scrollable blocks are keyed: the
+  // notes and the marks are part of what a reader scrolls through, and a note's own
+  // quote box is one of the blocks that has to be findable again.
+  paintReview();
+  $$("#plans-doc .pl-pre, #plans-doc .pl-tw, #plans-doc .pl-mmd-box, #plans-doc .rv-quote")
     .forEach((n, i) => { n.dataset.pre = String(i); });
   PL_DRAWN = key;
   // Before the focus restore below, not after: putting the page back where the reader
   // left it means the element about to be refocused is already on screen, so focus()
   // has nothing to scroll to and the two cannot argue.
   planReanchor(held);
+  if (caret) {
+    const box = $("#rv-draft");
+    if (box) {
+      // Through restore() like every other put-it-back on this page (gc-tf5): the box has
+      // not moved and nobody asked to go to it, so the repaint may not scroll to it — but
+      // the CURSOR has to come back too, or a diagram settling mid-sentence would drop the
+      // writer at the start of what they have already typed.
+      restore(box);
+      box.setSelectionRange(caret[0], caret[1]);
+      return;
+    }
+  }
   if (was) {
-    restore($$("#plans-doc [data-form], #plans-doc [data-mmd], #plans-doc [data-pre], "
-      + "#plans-doc [data-plan-raw]")
+    restore($$("#plans-doc [data-form], #plans-doc [data-mmd], #plans-doc [data-rvact], "
+      + "#plans-doc [data-pre], #plans-doc [data-plan-raw]")
       .find((n) => (n.dataset.form ? `f:${n.dataset.form}`
         : n.dataset.mmd ? `m:${n.dataset.mmd}`
-          : n.dataset.pre ? `p:${n.dataset.pre}` : "r:1") === was));
+          : n.dataset.rvact ? `v:${n.dataset.rvact}:${n.dataset.rv || ""}`
+            : n.dataset.pre ? `p:${n.dataset.pre}` : "r:1") === was));
   }
 }
 
@@ -4999,7 +5124,12 @@ function renderPlans() {
     state.planLanded = landed;
     pullPlan();
   }
-  paintPlansDoc(m);
+  // A note being written freezes the document exactly the way an open form freezes the
+  // Board's pane, and for the same reason: rebuilding a <textarea> under somebody
+  // discards what they typed. It is the shorter freeze of the two — a note is a
+  // sentence — and every explicit act below repaints on its own way through.
+  if (!rvState().draft) paintPlansDoc(m);
+  paintSelBar();
   paintPlanHistory();
   if (!mine) $("#plans-form").innerHTML = "";
 }
@@ -5050,12 +5180,29 @@ function selectPlan(rig, id) {
   // The form may be on the other tab entirely, where its own refusal would be spoken
   // into a panel nobody is looking at — formInTheWay is what knows the difference.
   if (state.form) return void formInTheWay("plans");
+  // A REFUSAL AND NOT A SWAP, the same rule openForm() follows (gc-m2f). A review in
+  // hand is unsent writing about THIS plan, and picking another row in the index is one
+  // stray press away at all times — so it says so rather than quietly emptying the pass.
+  const rv = rvState();
+  if (state.plan && key2(rig, id) !== planKey() && (rv.draft || rv.notes.length)) {
+    return void rvSays(rv.draft
+      ? "Keep or cancel the note you are writing before opening another plan."
+      : `${rv.notes.length} note${rv.notes.length === 1 ? " on" : "s on"} ${state.plan.id} `
+        + `${rv.notes.length === 1 ? "has" : "have"} not been sent — send `
+        + `${rv.notes.length === 1 ? "it" : "them"}, or discard `
+        + `${rv.notes.length === 1 ? "it" : "them"}, before opening another plan.`,
+    true);
+  }
   state.planNote = "";
   state.planBad = false;
   state.planChange = null;
   state.plan = { rig, id };
   state.planData = { key: key2(rig, id), loading: true };
   state.planHist = null;
+  // A review belongs to the plan it was written against, so picking a different one puts
+  // it down. Markup MODE survives, because it is a property of the reader — somebody
+  // reviewing a plan is usually about to review the next one.
+  state.review = { on: state.review.on, notes: [], draft: null, sel: null, seq: 0 };
   state.planLanded = backlogLanded();
   renderPlans();
   planToTop();
@@ -5102,7 +5249,7 @@ async function pullPlan() {
     }
   }
   state.planData = got;
-  paintPlansDoc();
+  if (!rvState().draft) paintPlansDoc();      // frozen while a note is being written
 }
 
 function dismissPlanChange() {
@@ -5112,6 +5259,522 @@ function dismissPlanChange() {
   // The button that was pressed no longer exists; leaving focus on <body> would drop a
   // keyboard reader back to the top of the page, so it goes to the plan it was about.
   $("#plans-doc .plan-title")?.focus();
+}
+
+/* ---- marking a plan up, and reviewing it (gc-ljj) ----
+
+   The operator, after reading plans here for real: "i need a way to highlight and leave
+   comments and send that. gives better context and is more user friendly." Everything
+   above this point can render a plan, revise it, show how it changed and draw its
+   diagrams. What it could not do is the thing an engineer actually does when reviewing
+   one — point at a paragraph and say "this is wrong, and here is why". The alternative
+   was a free-text message that had to re-describe what it was about, and a comment
+   saying "the stick binding is wrong" is a paragraph of context poorer than the same
+   comment attached to the sentence about the stick binding.
+
+   IT IS A REVIEW, NOT A REPLY BOX. Several notes in one pass, then one send — the way a
+   PR gets marked up. Nothing is written to the store while the reading is going on: the
+   notes are held here, the page says out loud that they are not saved, and Send is the
+   single act that records the whole pass and mails the agent.
+
+   THE ANCHOR IS THE QUOTED TEXT, NEVER A POSITION. "Paragraph 4" breaks the moment a
+   plan is edited and these plans are edited constantly — gc-m2f made that easy on
+   purpose. So a note carries the passage it was written against, verbatim, and is placed
+   by FINDING that passage again. There are three honest outcomes and the page draws all
+   three differently:
+
+     anchored   the quote is in the plan on screen — the passage is marked where it sits
+                and the note is drawn under its block.
+     unplaced   the quote is not on screen but IS still in the stored field. That is what
+                the source toggle and a shut diagram look like, and it is not a stale
+                note: it is drawn under the plan and says the passage is still there.
+     stale      the quote is not in the stored field at all. The passage has gone. The
+                note is drawn with its ORIGINAL quote and marked stale, and nothing is
+                re-anchored — a comment silently reattached to the wrong paragraph is
+                worse than one that is lost, which is exactly what gc-ljj asked for.
+
+   TWO WAYS IN, BECAUSE ONE OF THEM IS A PHONE. Selecting a sentence gives a precise
+   quote and a bar appears offering to comment on it. But selection on touch is fiddly,
+   so markup mode also puts a plain, always-visible "Comment on this" button after every
+   block — no hover anywhere, a generous tap target, and a whole paragraph is a perfectly
+   good thing to comment on. Neither path is required and both end in the same note.
+
+   THE NOTE TEXT IS UNTRUSTED, and not because the operator is. It goes into a database,
+   comes back out of `bd comments`, and is drawn on a page that can dispatch work — so it
+   is built as DOM nodes through pel() like the plan itself (gc-cmk), never as a string of
+   markup, and there is no branch here where a `<` could become a tag.
+
+   WHERE IT GOES. One `bd` comment per pass, written by review.py and read back by
+   history.py, which is why a sent review turns up in the decisions list under the plan
+   as well as in place: a comment that changed the plan IS a decision, and that is the
+   connection gc-tmj's view was for. */
+
+/* The same three bounds review.py enforces, restated here so the box can say "that is
+   too long" while it is being typed rather than after it is sent. The server is the
+   authority — these are courtesy, and a mismatch shows up as a refusal, not as a
+   silent truncation. */
+const RV_MAX_NOTES = 40;
+const RV_QUOTE_MAX = 2000;
+const RV_NOTE_MAX = 4000;
+/** Whitespace, flattened. A quote is matched against the RENDERED plan and against the
+    STORED field, and those two disagree about line breaks by definition — the renderer
+    reflows hard-wrapped prose on purpose (see planBlocks). So both sides of every
+    comparison come through here and neither one keeps a break the other lost. */
+const rvFlat = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+const rvState = () => state.review;
+
+/** Everything the console is holding about this plan's review, in the order it is drawn:
+    the notes still being written, then the ones already recorded on the bead. */
+function rvNotes() {
+  const drafts = rvState().notes.map((n) => ({ ...n, draft: true }));
+  const h = planHistory();
+  const said = h.state === "ok" ? (h.entry.decisions || []) : [];
+  const done = [];
+  for (const d of said) {
+    (d.notes || []).forEach((n, i) => done.push({
+      ...n, id: `${d.id || d.at}#${i}`, draft: false, by: d.by, at: d.at,
+    }));
+  }
+  // Recorded first: they are the plan's history and the drafts are this minute's work,
+  // so within one block the older marks read above the newer ones.
+  return [...done, ...drafts];
+}
+
+/** The same plan with every mermaid fence demoted to an ordinary fenced block. It is what
+    lets the check below render a field with the REAL renderer without any of its side
+    effects: a mermaid fence would otherwise attach a shadow root and start a layout
+    engine every time a note was checked, which is a lot of machinery to answer "are these
+    words still in the plan". A demoted fence draws its own source as text, which is
+    exactly the text a note taken from a diagram's source was quoting. */
+function rvNoDiagrams(blocks) {
+  return blocks.map((b) => {
+    if (!b) return b;
+    if (b.t === "pre") return b.lang === "mermaid" ? { ...b, lang: "" } : b;
+    if (b.t === "quote") return { ...b, blocks: rvNoDiagrams(b.blocks) };
+    if (b.t === "list") {
+      return { ...b, items: b.items.map((it) => ({ ...it, blocks: rvNoDiagrams(it.blocks) })) };
+    }
+    return b;
+  });
+}
+
+/** One field's text as the RENDERER reads it out. Not the stored string: a quote is taken
+    off the page, where `**a fixed ladder**` is four words, so comparing it against the
+    stored markdown would call a passage gone the moment somebody emphasised a word in it.
+
+    It renders the field into a DETACHED element and flattens it with rvIndex — the same
+    function that flattens the real document — so the two sides of every comparison here
+    are produced by one piece of code rather than by two that have to be kept agreeing.
+    That is the whole reason this is not a regex over the markdown. */
+const RV_PLAIN = new Map();
+
+function rvFieldText(text) {
+  if (RV_PLAIN.has(text)) return RV_PLAIN.get(text);
+  const box = document.createElement("div");
+  box.append(planNodes(rvNoDiagrams(planBlocks(text))));
+  const flat = rvIndex(rvTextNodes(box)).text;
+  // A plan is rewritten, not accumulated, so this only ever holds a handful of versions
+  // of a handful of fields. The cap is a backstop, not a policy.
+  if (RV_PLAIN.size > 40) RV_PLAIN.clear();
+  RV_PLAIN.set(text, flat);
+  return flat;
+}
+
+/** Whether a quote is still in the plan AT ALL, judged against everything the store
+    holds rather than against what is on screen. This is the whole difference between
+    "the console cannot find a place to put this right now" and "this passage is gone" —
+    and the second of those is the one a reader has to be told about. A note written
+    against the plan as a whole (no field) is checked against every field, because that
+    is what it was written against. */
+function rvInStore(note) {
+  const p = (state.planData && state.planData.data) || {};
+  if (!note.quote) return true;
+  const want = rvFlat(note.quote);
+  const keys = note.field ? [note.field] : PLAN_FIELDS.map(([k]) => k);
+  return keys.some((k) => p[k] && rvFieldText(p[k]).includes(want));
+}
+
+/* ---- finding the passage again ---- */
+
+/** Every text node under `root`, in document order, minus the two places a quote may
+    never be taken from or marked in: a diagram's shadow box (its text is a drawing, and
+    its source is a block of its own) and the review's own note cards (a note quoting a
+    note is a loop). */
+function rvTextNodes(root, out = []) {
+  for (const n of root.childNodes) {
+    if (n.nodeType === 3) {
+      if (n.nodeValue) out.push(n);
+    } else if (n.nodeType === 1
+      && !n.classList.contains("rv-note") && !n.classList.contains("rv-bar")
+      && !n.classList.contains("pl-mmd-box")) {
+      rvTextNodes(n, out);
+    }
+  }
+  return out;
+}
+
+/** A block's text as one flattened string, with every character still pointing back at
+    the text node and offset it came from. That map is what lets a match found in the
+    flattened string be marked in the real DOM — across `<strong>`, `<code>` and every
+    other inline element the renderer put in the middle of the sentence. */
+/* The elements the renderer puts INSIDE a line rather than around one. Everything else
+   is a boundary: two table cells, a list marker and its item, two paragraphs. Markup
+   generates no whitespace of its own, so without this a table flattens to
+   "AttemptDelayCumulative130s" — which matches itself consistently but is not a passage
+   anybody would recognise as the one they highlighted. */
+const RV_INLINE = new Set(["SPAN", "A", "STRONG", "EM", "CODE", "MARK", "DEL", "INS",
+  "B", "I", "U", "SMALL", "SUP", "SUB"]);
+const rvOwner = (node) => {
+  let el = node.parentElement;
+  while (el && RV_INLINE.has(el.tagName)) el = el.parentElement;
+  return el;
+};
+
+function rvIndex(nodes) {
+  let text = "";
+  const at = [];
+  // A run of whitespace becomes ONE space in the flattened text, and that space points
+  // at the FIRST whitespace character it stood for — not at the letter after it. Pointing
+  // forward would give two flattened characters the same position in the document, which
+  // is a range that starts after it ends the moment either of them is marked.
+  let gap = null;
+  let owner = null;
+  for (let n = 0; n < nodes.length; n += 1) {
+    const node = nodes[n];
+    const mine = rvOwner(node);
+    // Crossing out of one block and into the next reads as a space, positioned inside the
+    // node just left — a real point in a node that exists, so a mark that happens to
+    // start or end on it is still a range the document can carry. A quote is trimmed, so
+    // one never begins or ends on one of these.
+    if (owner && mine !== owner && !gap && text) gap = [nodes[n - 1], 0];
+    owner = mine;
+    const v = node.nodeValue;
+    for (let i = 0; i < v.length; i += 1) {
+      if (/\s/.test(v[i])) { if (!gap) gap = [node, i]; continue; }
+      if (gap && text) { text += " "; at.push(gap); }
+      gap = null;
+      text += v[i];
+      at.push([node, i]);
+    }
+  }
+  return { text, at };
+}
+
+/** The blocks a note can be anchored in or commented on: the renderer's own top-level
+    output, one section at a time. Headings included — a note against a section head is a
+    note about the section, and refusing it would be a rule nobody could guess. */
+function rvBlocks() {
+  const out = [];
+  for (const sec of $$("#plans-prose .plan-sec")) {
+    for (const el of sec.children) {
+      if (el.classList.contains("plan-sec-head") || el.classList.contains("rv-note")
+        || el.classList.contains("rv-bar") || el.classList.contains("form-clipped")) continue;
+      out.push({ el, field: sec.dataset.field || "" });
+    }
+  }
+  return out;
+}
+
+/** Mark one passage where it sits, and say which block it was in. Returns the block, or
+    null if the passage is not on the page — which is a normal answer here, not a
+    failure: the source toggle, a shut diagram and a rewritten plan all produce it.
+
+    Nodes are wrapped from the END of the match backwards, because wrapping splits the
+    text node it lands in and every offset after the split moves. */
+function rvMark(quote, field, id) {
+  const want = rvFlat(quote);
+  if (!want) return null;
+  for (const b of rvBlocks()) {
+    if (field && b.field !== field) continue;
+    const { text, at } = rvIndex(rvTextNodes(b.el));
+    const hit = text.indexOf(want);
+    if (hit < 0) continue;
+    // The map entry per character, grouped into one range per text node it touches.
+    const spans = [];
+    for (let i = hit; i < hit + want.length; i += 1) {
+      const [node, off] = at[i];
+      const last = spans[spans.length - 1];
+      if (last && last.node === node && off < last.to) continue;   // already covered
+      if (last && last.node === node && last.to === off) last.to = off + 1;
+      else spans.push({ node, from: off, to: off + 1 });
+    }
+    for (const s of spans.reverse()) {
+      const range = document.createRange();
+      range.setStart(s.node, s.from);
+      range.setEnd(s.node, s.to);
+      const mark = document.createElement("mark");
+      mark.className = "rv-mark";
+      mark.setAttribute("data-rv", id);
+      range.surroundContents(mark);
+    }
+    return b;
+  }
+  return null;
+}
+
+/* ---- drawing the notes ---- */
+
+/** One note, as nodes. The quote is kept on the card even when the passage is marked in
+    the plan above it, because a screen reader reads this linearly and "note on: …" is
+    what tells it which passage the sentence is about — the highlight is a colour and a
+    colour is never the only telling here. It scrolls rather than clips, with a tabindex,
+    like every other long verbatim box on this page. */
+function rvNoteNode(n, where) {
+  const who = n.draft ? "Not sent yet" : `${n.by || "unknown"} · ${ago(n.at)}`;
+  const why = where === "stale"
+    ? "This passage is no longer in the plan, so the note is shown with the words it was "
+      + "written against. The console does not guess at a new place for it."
+    : where === "unplaced"
+      ? "The passage is still in this plan but is not on the page as it is drawn right "
+        + "now — open the rendered view, or the diagram source it was taken from."
+      : "";
+  return pel("div", { class: `rv-note rv-${where}${n.draft ? " is-draft" : ""}`,
+    "data-rv": n.id }, [
+    pel("div", { class: "rv-note-head" }, [
+      pel("span", { class: "rv-note-kind" }, [n.draft ? "Draft note" : "Review note"]),
+      pel("span", { class: "rv-note-who" }, [who]),
+      pel("span", { class: "rv-note-where" }, [n.label || "The plan"]),
+      n.draft ? pel("button", { type: "button", class: "btn small",
+        "data-rvact": "drop", "data-rv": n.id },
+      [`Discard this note${n.quote ? " and its highlight" : ""}`]) : null,
+    ]),
+    n.quote ? pel("blockquote", { class: "rv-quote", tabindex: "0", role: "group",
+      "aria-label": "The passage this note is about" }, [n.quote]) : null,
+    why ? pel("p", { class: "rv-why" }, [why]) : null,
+    pel("p", { class: "rv-text" }, [n.text]),
+  ]);
+}
+
+/** The box a note gets written in. It opens where the passage is, so the plan is still on
+    screen while it is being written about — which is the whole reason this tab exists. */
+function rvDraftNode(d) {
+  return pel("div", { class: "rv-note rv-draft-box" }, [
+    pel("div", { class: "rv-note-head" }, [
+      pel("span", { class: "rv-note-kind" }, ["Writing a note"]),
+      pel("span", { class: "rv-note-where" }, [d.label || "The plan"]),
+    ]),
+    d.quote ? pel("blockquote", { class: "rv-quote", tabindex: "0", role: "group",
+      "aria-label": "The passage this note is about" }, [d.quote]) : null,
+    pel("label", { class: "field-name", for: "rv-draft" }, ["What is wrong, or what to change"]),
+    pel("p", { class: "field-hint", id: "rv-draft-hint" },
+      ["It travels to the agent with the passage above it, so it can be a sentence."]),
+    pel("textarea", { id: "rv-draft", class: "rv-draft-text", rows: "4",
+      "data-rvact": "typing", "aria-describedby": "rv-draft-hint",
+      maxlength: String(RV_NOTE_MAX),
+      placeholder: "This is wrong because…" }, [d.text]),
+    pel("div", { class: "rv-draft-acts" }, [
+      pel("button", { type: "button", class: "btn small go", "data-rvact": "keep" },
+        ["Keep this note"]),
+      pel("button", { type: "button", class: "btn small", "data-rvact": "cancel" },
+        ["Cancel"]),
+    ]),
+  ]);
+}
+
+/** The "comment on this" button under one block, in markup mode. Always visible, never a
+    hover: this is the path that works on a phone, where selecting three words precisely
+    is the fiddly part (constraint 3). */
+const rvAddNode = (i) => pel("div", { class: "rv-bar" }, [
+  pel("button", { type: "button", class: "btn small", "data-rvact": "block",
+    "data-rv": String(i) }, ["Comment on this"]),
+]);
+
+/** The last thing already attached under one block, so a second note on the same
+    paragraph lands after the first rather than in front of it. Reading order is the note
+    order, and the note order is the order they were written. */
+function rvTail(el) {
+  let at = el;
+  while (at.nextElementSibling
+    && (at.nextElementSibling.classList.contains("rv-note")
+      || at.nextElementSibling.classList.contains("rv-bar"))) {
+    at = at.nextElementSibling;
+  }
+  return at;
+}
+
+/** Every note placed, every mark drawn, and the draft box put where it belongs. Called
+    at the end of paintPlansDoc, after the plan itself is in the document — it works on
+    the rendered result rather than on the parse, because "is this passage on the page"
+    is a question about the page. */
+function paintReview() {
+  const host = $("#plans-prose");
+  if (!host || !state.plan) return;
+  // Nothing is drawn until the plan itself has landed. Against a half-arrived read every
+  // note would be "not in the plan any more" for a beat — the loudest thing this feature
+  // says, said about a plan the console has not finished reading. A plan that really is
+  // empty is a different answer and still gets its notes, marked stale, which is true.
+  const d = state.planData;
+  if (!d || d.key !== planKey() || d.loading || d.error) return;
+  const rv = rvState();
+  const loose = [];
+  for (const n of rvNotes()) {
+    const block = state.planRaw ? null : rvMark(n.quote, n.field, n.id);
+    if (block) rvTail(block.el).after(rvNoteNode(n, "at"));
+    else loose.push([n, rvInStore(n) ? "unplaced" : "stale"]);
+  }
+  if (rv.on && !state.planRaw) {
+    // Appended after the block's notes rather than immediately after the block, so the
+    // reading order is passage, what was said about it, then the control that adds to
+    // it — which is also the tab order.
+    rvBlocks().forEach((b, i) => rvTail(b.el).after(rvAddNode(i)));
+  }
+  if (rv.draft) {
+    const at = rv.draft.block != null ? (rvBlocks()[rv.draft.block] || {}).el : null;
+    const box = rvDraftNode(rv.draft);
+    if (at) rvTail(at).after(box); else host.append(box);
+    // The value is set as a PROPERTY rather than as markup, and after the append, so a
+    // repaint of the plan under an open box comes back with what was typed still in it.
+    const area = $("#rv-draft");
+    if (area) area.value = rv.draft.text;
+  }
+  if (loose.length) {
+    const box = pel("section", { class: "rv-loose" }, [
+      pel("h3", { class: "plan-sec-head" },
+        [`${loose.length} note${loose.length === 1 ? "" : "s"} without a place in the plan`]),
+      ...loose.map(([n, where]) => rvNoteNode(n, where)),
+    ]);
+    host.append(box);
+  }
+}
+
+/** The review's own line above the plan: what is in hand, and the one act that sends it.
+    Chrome, so it is esc()ed innerHTML like the rest of the header — nothing an agent or
+    an operator wrote reaches it, only counts. */
+function reviewBar() {
+  const rv = rvState();
+  const n = rv.notes.length;
+  return `<div class="plan-review">
+    <button type="button" class="chip ${rv.on ? "is-active" : ""}"
+      data-rvact="mode" aria-pressed="${rv.on}">Mark up</button>
+    <span class="plan-review-note">${rv.on
+    ? "Select a passage, or use the button under any block. "
+    : "Turn this on to comment on a block; selecting a passage works either way. "}${
+  n ? `${n} note${n === 1 ? "" : "s"} in hand — not saved until you send them.`
+    : "Nothing marked yet."}</span>
+    ${n ? `<button type="button" class="btn small go" data-rvact="send">Send
+      ${esc(n)} note${n === 1 ? "" : "s"}</button>
+      <button type="button" class="btn small" data-rvact="clear">Discard all</button>` : ""}
+  </div>`;
+}
+
+/* ---- the two ways in ---- */
+
+/** The passage under the selection, or null. Read on `selectionchange` and KEPT, because
+    pressing the bar's own button collapses the selection before the click is delivered —
+    so the button acts on what was last seen rather than on what is left by then. */
+function rvSelection() {
+  const sel = window.getSelection();
+  const host = $("#plans-prose");
+  if (!sel || !host || sel.isCollapsed || !sel.rangeCount) return null;
+  const range = sel.getRangeAt(0);
+  if (!host.contains(range.commonAncestorContainer)) return null;
+  const quote = rvFlat(sel.toString());
+  if (quote.length < 3) return null;
+  if (quote.length > RV_QUOTE_MAX) {
+    return { quote: "", long: quote.length };
+  }
+  const node = range.startContainer;
+  const el = node.nodeType === 1 ? node : node.parentElement;
+  const sec = el && el.closest(".plan-sec");
+  const block = rvBlocks().findIndex((b) => b.el.contains(node) || b.el === el);
+  return { quote, field: (sec && sec.dataset.field) || "",
+    label: planLabel((sec && sec.dataset.field) || ""), block: block < 0 ? null : block };
+}
+
+/** The bar that offers to comment on what is selected. It is a real control in the
+    document rather than something that follows the pointer: a floating widget positioned
+    at a mouse is a widget a phone and a keyboard cannot use. */
+function paintSelBar() {
+  const bar = $("#plans-selbar");
+  if (!bar) return;
+  const s = rvState().sel;
+  const on = !!s && state.view === "plans" && !!state.plan && !rvState().draft;
+  bar.hidden = !on;
+  if (!on) return;
+  $("#plans-selbar-q").textContent = s.long
+    ? `That selection is ${s.long} characters — the console quotes up to ${RV_QUOTE_MAX}.`
+    : `“${s.quote.length > 90 ? `${s.quote.slice(0, 90)}…` : s.quote}”`;
+  $("#plans-selbar-go").disabled = !s.quote;
+}
+
+/** Open the note box on a passage. One at a time, and never beside an open form — both
+    are places to lose somebody's writing, and openForm() refuses in the other direction
+    for the same reason (gc-m2f). */
+function rvOpenDraft(at) {
+  if (state.form) return void formInTheWay("plans");
+  const rv = rvState();
+  if (rv.notes.length >= RV_MAX_NOTES) {
+    return void rvSays(`${RV_MAX_NOTES} notes is as many as the console sends in one `
+      + "pass — send these, then carry on marking up.", true);
+  }
+  rv.draft = { text: "", ...at };
+  rv.sel = null;
+  window.getSelection()?.removeAllRanges();
+  paintSelBar();
+  paintPlansDoc();
+  $("#rv-draft")?.focus();
+}
+
+function rvKeepDraft() {
+  const rv = rvState();
+  const d = rv.draft;
+  if (!d) return;
+  const text = (d.text || "").trim();
+  if (!text) return void rvSays("Write something in the note first, or cancel it.", true);
+  rv.seq += 1;
+  rv.notes.push({ id: `d${rv.seq}`, field: d.field || "", label: d.label || "",
+    quote: d.quote || "", text });
+  rv.draft = null;
+  rvSays(`${rv.notes.length} note${rv.notes.length === 1 ? "" : "s"} in hand. `
+    + "They are recorded on the bead when you send them.", false);
+  // The box that had focus no longer exists. Leaving focus on <body> would drop a
+  // keyboard reader to the top of the page, which on a fourteen-kilobyte plan is the
+  // whole document — so it goes to the act this note was a step towards.
+  rvFocus("send");
+}
+
+/** Focus one of the review's own controls after the press that rebuilt them. Keyed by
+    what the control is FOR, like the restore in paintPlansDoc, so it survives a diagram
+    settling in the same beat. */
+const rvFocus = (act) => $(`#plans-doc [data-rvact="${act}"]`)?.focus();
+
+/** A line the review says. It lands in the plan's own note area — the same place a save
+    and a refusal speak from — so there is one place on this tab that answers a press. */
+function rvSays(msg, bad) {
+  state.planNote = msg;
+  state.planBad = !!bad;
+  state.planAt = "";
+  $("#plans-live").textContent = msg;
+  renderPlans();
+}
+
+/** Everything the review is holding, thrown away. Confirmed in words rather than with a
+    dialog: the count is on the button, so pressing it is a decision made with the number
+    in front of you. */
+function rvClear() {
+  const rv = rvState();
+  const n = rv.notes.length;
+  rv.notes = [];
+  rv.draft = null;
+  rvSays(`${n} note${n === 1 ? "" : "s"} discarded. Nothing was sent and nothing was `
+    + "written to the bead.", false);
+}
+
+/** The review as it travels to the agent. Deliberately NOT review.py's record format:
+    that one is written by the server, is the permanent record, and is read back by
+    history.py — this is a message a person is about to read in a textarea and may edit
+    before it goes. The quotes are what both of them are for. */
+function rvMessage(b) {
+  const notes = rvState().notes;
+  const out = [`I have read the plan on ${b.id} in the Gas Town console and left `
+    + `${notes.length} note${notes.length === 1 ? "" : "s"} on it. Each one quotes the `
+    + "passage it is about. The same notes are recorded on the bead's comments.", ""];
+  notes.forEach((n, i) => {
+    out.push(`[${i + 1}] ${n.label || "The plan"}`);
+    if (n.quote) out.push(...n.quote.split("\n").map((l) => `> ${l}`));
+    out.push(n.text, "");
+  });
+  return out.join("\n").trim();
 }
 
 /* ---- how the plan changed, and what was decided (gc-tmj) ----
@@ -5164,6 +5827,10 @@ const DEC_KINDS = {
     reads: "is this console's own approval record" },
   "approval-failed": { label: "Approval, nothing ran", cls: "bad",
     reads: "is this console's record of an approval that never ran" },
+  // The one kind here that is not a guess: review.py's own parser got notes out of it
+  // (gc-ljj), so "reads as" would be the wrong word — it IS one, and it is drawn from
+  // the notes rather than from the body, which is where they were carried instead.
+  review: { label: "Review", cls: "warn", reads: "" },
   note: { label: "Note", cls: "", reads: "" },
 };
 const decKind = (k) => DEC_KINDS[k] || { label: k, cls: "" };
@@ -5352,6 +6019,14 @@ function decisionRow(d) {
   d.withdrawnBy.quote ? ` — “${esc(d.withdrawnBy.quote)}”` : ""}
         <span class="muted">(${esc(ago(d.withdrawnBy.at))})</span>.</p>` : ""}
       ${detailGrid([["Written", when(d.at)], ["By", d.by]])}
+      ${(d.notes || []).length ? `<div class="hist-review">${d.notes.map((n, i) => `
+        <div class="hist-rvnote">
+          <p class="hist-rvwhere"><span class="badge">${esc(i + 1)}</span>
+            ${esc(n.label || "The plan")}</p>
+          ${n.quote ? `<blockquote class="rv-quote" tabindex="0" role="group"
+            aria-label="The passage this note is about">${esc(n.quote)}</blockquote>` : ""}
+          <p class="rv-text">${esc(n.text)}</p>
+        </div>`).join("")}</div>` : ""}
       ${prose("What it says", d.text)}
       ${d.folded ? `<p class="hdiff-note muted">The text of this one is further back than
         one response carries. Read it with
@@ -5445,6 +6120,92 @@ async function pullPlanHistory(tries = 3) {
   }
 }
 
+/** Every press the review makes, in one place: the mode chip, the two ways of starting a
+    note, the note box's own two buttons, discarding one note or all of them, and Send.
+    One function rather than seven entries in the tab's click handler, because they are
+    one feature and the refusals between them have to agree. */
+function reviewClick(act, id) {
+  // Every one of these either writes into the review or redraws the document under an
+  // open form, and both are ways to change what a form is about while somebody is
+  // filling it in. One refusal covers the lot, in the same words the forms use.
+  if (state.form) return void formInTheWay("plans");
+  const rv = rvState();
+  if (act === "mode") {
+    rv.on = !rv.on;
+    rv.sel = null;
+    return void renderPlans();
+  }
+  if (act === "typing" || act === "block-noop") return;
+  if (act === "sel") {
+    const s = rv.sel;
+    if (!s || !s.quote) return;
+    return void rvOpenDraft({ quote: s.quote, field: s.field, label: s.label, block: s.block });
+  }
+  if (act === "block") {
+    const b = rvBlocks()[Number(id)];
+    if (!b) return;
+    // A live selection inside the block wins: pressing the block's own button with three
+    // words highlighted plainly means those three words. Otherwise the whole block is
+    // the quote, which is the point of this path — a paragraph is a perfectly good thing
+    // to comment on and it needs no precision at all.
+    const s = rv.sel && rv.sel.quote && b.el.contains(
+      (window.getSelection()?.anchorNode) || document.body) ? rv.sel : null;
+    // Flattened by rvIndex rather than read off textContent, so the quote a whole-block
+    // note carries is character-for-character the string rvMark() will look for later —
+    // one function decides what the text of this block is, not two.
+    const quote = s ? s.quote : rvIndex(rvTextNodes(b.el)).text;
+    if (!quote) return void rvSays("There is no text in that block to quote.", true);
+    if (quote.length > RV_QUOTE_MAX) {
+      return void rvSays(`That block is ${quote.length} characters and the console `
+        + `quotes up to ${RV_QUOTE_MAX} — select the sentence you mean instead.`, true);
+    }
+    return void rvOpenDraft({ quote, field: b.field, label: planLabel(b.field),
+      block: Number(id) });
+  }
+  if (act === "keep") return void rvKeepDraft();
+  // Each of the three below destroys the control that was pressed, so each one says
+  // where focus goes next rather than letting it fall to <body> — see rvFocus().
+  if (act === "cancel") {
+    rv.draft = null;
+    renderPlans();
+    return void rvFocus("mode");
+  }
+  if (act === "drop") {
+    rv.notes = rv.notes.filter((n) => n.id !== id);
+    rvSays("Note discarded.", false);
+    return void rvFocus("mode");
+  }
+  if (act === "clear") {
+    rvClear();
+    return void rvFocus("mode");
+  }
+  if (act === "send") return void openForm("mail", "plans");
+}
+
+// The note box lives inside the document, which is rebuilt by every repaint, so what is
+// typed lives in state exactly the way a form's fields do — see formTyping above.
+$("#view-plans").addEventListener("input", (ev) => {
+  const box = ev.target.closest('[data-rvact="typing"]');
+  if (box && rvState().draft) rvState().draft.text = box.value;
+});
+
+/* The selection, watched rather than asked for. `selectionchange` is the only event that
+   fires for a touch drag, a double-tap, a shift-arrow and a mouse drag alike — which is
+   the whole point, since this has to work the same on a phone, on a keyboard and on a
+   desk. It is read into state and the bar is painted from that: pressing the bar's own
+   button collapses the selection first, so a handler that asked the browser at click
+   time would find nothing there. */
+document.addEventListener("selectionchange", () => {
+  if (state.view !== "plans") return;
+  const was = rvState().sel;
+  const now = rvSelection();
+  if ((was && was.quote) === (now && now.quote) && (was && was.long) === (now && now.long)) return;
+  rvState().sel = now;
+  paintSelBar();
+});
+
+$("#plans-selbar-go").onclick = () => reviewClick("sel");
+
 $("#plans-q").oninput = (e) => { state.plansq = e.target.value.toLowerCase(); renderPlans(); };
 
 // One delegated listener over the tab, for the same reason the Board has one: the index
@@ -5464,6 +6225,8 @@ $("#view-plans").addEventListener("click", (ev) => {
   if (ev.target.closest("[data-form-save]")) return void submitForm();
   if (ev.target.closest("[data-dispatch-reload]")) return void rereadForApproval();
   if (ev.target.closest("[data-plan-seen]")) return void dismissPlanChange();
+  const rvact = ev.target.closest("[data-rvact]");
+  if (rvact) return void reviewClick(rvact.dataset.rvact, rvact.dataset.rv);
   // One diagram's source, shown beside its picture. Only the document repaints, like
   // the whole-plan toggle below — and for the same reason, since the two get pressed by
   // the same person checking the same thing.

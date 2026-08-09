@@ -78,6 +78,7 @@ passthrough and no command palette:
 | `POST /api/bead-new` | `bd create` in the rig's own beads repo | anywhere |
 | `POST /api/bead-edit` | `bd update` — title, type, priority, and the four long fields | anywhere |
 | `POST /api/bead-link` | `bd dep add`, or `bd update --parent` | anywhere |
+| `POST /api/bead-review` | `bd comment` — a review of a plan, each note quoting the passage it is about | anywhere |
 | `POST /api/dispatch` | `bd comment`, then `gt sling` | **your own machine only** |
 | `POST /api/run-latest` | `git fetch`, `git merge --ff-only`, then the rig's declared steps | **your own machine only** |
 
@@ -94,6 +95,13 @@ the same endpoints and the same one implementation of that check, reached from t
 Sending mail nudges the recipient agent awake, and Gas Town agents typically run with
 permission checks disabled — so treat the compose box as "start an autonomous agent", not
 "send a chat message".
+
+`bead-review` is the smallest of them and adds nothing to what the console can destroy: a
+comment is append-only, it touches no field an agent or an operator writes a plan in, and it
+is bounded by the same two checks as every other bead write — a rig the console has read a
+backlog for, and a bead that rig's backlog carried. It is how the Plans tab's markup gets
+recorded: several notes in one pass, one comment, and the mail that wakes the agent is the
+send that already existed.
 
 ### Approving a plan starts an agent
 

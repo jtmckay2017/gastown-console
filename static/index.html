@@ -203,6 +203,18 @@
          that did not exist a moment earlier. So the announcement lives here, permanently,
          and the visible beat on the page says the same thing in the same words. -->
     <p id="plans-live" class="sr-only" role="status" aria-live="polite"></p>
+    <!-- The offer to comment on whatever is selected in the plan (gc-ljj). It is a real
+         control docked to the bottom of the viewport rather than a bubble that follows
+         the pointer: a widget positioned at a mouse is a widget a phone and a keyboard
+         cannot reach, and the bottom edge is where a thumb already is. It lives here,
+         permanently, rather than being built when a selection appears — pressing it
+         COLLAPSES the selection, so the passage it acts on is the one last seen by the
+         selectionchange handler, and a control that was rebuilt each time would be a
+         different element by the time its own click arrived. -->
+    <div id="plans-selbar" class="plans-selbar" hidden>
+      <span id="plans-selbar-q" class="plans-selbar-q"></span>
+      <button type="button" class="btn small go" id="plans-selbar-go">Comment on this passage</button>
+    </div>
     <div class="plans-layout">
       <aside class="plans-index" id="plans-index" aria-label="Beads carrying a plan"></aside>
       <div class="plans-main">
@@ -344,7 +356,7 @@
 <footer class="statusbar">
   <span id="updated" class="muted">loading…</span>
   <span class="muted sep">·</span>
-  <span class="muted" id="write-note">read-only except mail and the bead editor on Board and Plans — no delete</span>
+  <span class="muted" id="write-note">read-only except mail, the bead editor and plan reviews on Board and Plans — no delete</span>
 </footer>
 
 <script src="/static/app.js"></script>
