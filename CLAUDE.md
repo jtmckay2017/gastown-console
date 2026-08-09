@@ -204,6 +204,15 @@ above it: check a change against every line here before you claim it is done.
   That is the standard to match, not exceed. `paint()` restores the panel's scroll
   position for the same reason: a card that jumps back to its first row every eight
   seconds is unreadable by anyone who cannot re-find their place at a glance.
+  **A restore may never move the page** (gc-tf5), which is why all ten of them go
+  through `restore()` and none calls a bare `focus()`. A plain `focus()` scrolls its
+  element into view, and a *restore* is precisely the case where nobody asked to go
+  anywhere: the element has not moved, and the operator may have scrolled a long way
+  from it. A scrollable block carries `tabindex="0"` because of the rule above it, so
+  tapping a diagram to drag it sideways focuses it — and every repaint then dragged the
+  page back down to that diagram, 2,390px on the demo's own fixture and again eight
+  seconds later. The three places focus is moved because somebody *asked* — the map's
+  arrow keys, the history jump, a form opening — still scroll, and must.
 - **Many stops or one stop with arrows, never a wall.** A list of controls is fine. Seven
   hundred tab stops between the filter box and the next section is not: the map gives one
   stop per diagram and walks the beads inside it with the arrow keys (roving tabindex —
@@ -462,6 +471,14 @@ Other things not to erode:
   with its source underneath, and the rest of the plan renders. Drawn diagrams are cached per
   `(source, theme)` — mermaid bakes the palette into the SVG — so the 8s repaint clones a node
   instead of re-running a layout engine, and the theme toggle asks for the other drawing.
+  Two things about *where* and *when* it draws are the reader's, not the renderer's
+  (gc-tf5). It draws on `#mmd-stage`, a `position: fixed` box, because handed no
+  container mermaid appends its working copy to the end of `<body>` in normal flow, at
+  the drawing's full height — a plan's worth of that arriving and leaving under somebody
+  is a page that changes size while they read it. And while a redraw is in flight the
+  drawing already in hand stands in for it (`mmdOther()`), so a theme toggle is the same
+  diagrams in the wrong palette for a moment rather than six pictures collapsing to six
+  lines of grey text and taking the reader's place with them.
 - `_file()` refuses paths that escape `static/`.
 
 ## Layout

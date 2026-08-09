@@ -985,8 +985,14 @@ main { max-width: 1400px; margin: 0 auto; padding: 18px 16px 28px; }
    index and a document rather than a board and a pane: a fixed, scrollable list of what
    carries a plan, and the plan itself at a real measure. The document does NOT get its
    own scroll — the page scrolls, which is what makes a three-thousand-character plan
-   read like a page instead of like a peephole, and what keeps the reader's place across
-   the 8s repaint for free. */
+   read like a page instead of like a peephole.
+
+   That was also once written down as keeping the reader's place across the 8s repaint
+   "for free", and it is not free (gc-tf5). A repaint that rebuilds the document at a
+   different height, or that puts focus back on a block the reader has scrolled away
+   from, moves the page under them — measured at 1,597px and 2,390px respectively on the
+   demo's own fixture. Both are held by hand now; see planAnchor() and restore() in
+   app.js. */
 .plans-layout {
   display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
   gap: 16px; align-items: start;
@@ -1172,6 +1178,19 @@ h6.pl-h { font-size: 13px; font-weight: 650; letter-spacing: 0; color: var(--mut
    it: the SVG itself lives in a shadow root with its own stylesheet, which is what
    stops a diagram's `classDef` from writing selectors into this file's page — so none
    of these rules can reach inside one, and none of mermaid's can reach out. */
+/* Where a diagram is drawn, which is nowhere near the page (gc-tf5). Mermaid lays text
+   out to measure it, so this has to be a rendered element — `display: none` would make
+   every getBBox() zero — but it must never be part of the document's height, or a
+   half-drawn state machine adds two thousand pixels to the page somebody is reading and
+   takes them away again a moment later. `position: fixed` is what guarantees that: a
+   fixed box contributes nothing to scroll extent no matter how tall its contents grow.
+   Parked to the left and clipped rather than hidden, because visibility is one more
+   thing a measuring pass can get wrong. */
+#mmd-stage {
+  position: fixed; top: 0; left: -200vw; width: 100vw; height: 100vh;
+  overflow: hidden; pointer-events: none;
+}
+
 .pl-mmd { margin-top: 14px; }
 /* Past the measure, like the table box and for the same reason: a state machine is not
    prose and squeezing it to 74ch is not a kindness. It keeps its drawn size and the box

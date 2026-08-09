@@ -312,6 +312,28 @@ function expandRow(ns, id, { cls = "", lead = "", main, side = "", detail = "" }
     </div>`;
 }
 
+/** Put focus back on the element a repaint destroyed — WITHOUT MOVING THE PAGE (gc-tf5).
+
+    Every panel here rebuilds its markup on the 8s poll and then puts focus back where
+    the operator had it, because focus landing on <body> every eight seconds is not a
+    console anybody can use with a keyboard. But a plain focus() also SCROLLS the element
+    into view, and that is the opposite of what a restore wants: the element has not
+    moved and nobody asked to go to it, so scrolling to it can only take the reader
+    somewhere they were not.
+
+    That is the bug the operator reported — "sometimes it shoots me down to the bottom of
+    the scroll area. and i have to scroll up". A scrollable block in a plan carries
+    tabindex="0" so its overflow belongs to the keyboard (constraint 3), which means
+    TAPPING a diagram or a code block to drag it sideways focuses it. Scroll away from
+    that block and the next repaint dragged the whole page back down to it — measured on
+    the demo's own ma-12 at 2,390px for a diagram and 3,804px for a code block, the
+    second of which is the bottom of the page — and again eight seconds later, and again.
+
+    Every restore below therefore goes through here. The three places focus is moved
+    because somebody ASKED — the map's arrow keys, the history jump, a form opening —
+    still scroll, and should. */
+const restore = (el) => el?.focus({ preventScroll: true });
+
 /** Write a panel's markup without dropping the keyboard, or the reader's place in it.
     Called instead of a bare innerHTML by every panel that has expandable rows.
     Recently closed scrolls inside its own card (.scroll-y), and an innerHTML rewrite
@@ -323,7 +345,7 @@ function paint(sel, html) {
   const top = el.scrollTop;
   el.innerHTML = html;
   el.scrollTop = top;
-  if (focused) $$(`${sel} [data-open]`).find((x) => x.dataset.open === focused)?.focus();
+  if (focused) restore($$(`${sel} [data-open]`).find((x) => x.dataset.open === focused));
 }
 
 /** One delegated listener per panel — the rows themselves are replaced every render,
@@ -504,7 +526,7 @@ function rigAgents(r, ctx) {
   // `gt` builds this list per rig; order it here anyway, the way the Agents tab groups.
   const hooked = new Set((r.hooks || []).filter((h) => h.has_work).map((h) => h.agent));
   const agents = byKey(r.agents || [], (a) =>
-    `${RIG_ROLE_RANK[a.role] ?? 4} ${a.address || a.name || ""}`);
+    `${RIG_ROLE_RANK[a.role] ?? 4}\u0000${a.address || a.name || ""}`);
   if (!agents.length) return empty("No agents on this rig");
   return agents.map((a) => {
     // agentState reads the rig off the agent — a parked rig is why an agent has no
@@ -726,7 +748,7 @@ function paintLatest(html) {
   const top = el.scrollTop;
   el.innerHTML = html;
   el.scrollTop = top;
-  if (key) $$(`#latest [${key[0]}]`).find((x) => x.getAttribute(key[0]) === key[1])?.focus();
+  if (key) restore($$(`#latest [${key[0]}]`).find((x) => x.getAttribute(key[0]) === key[1]));
 }
 
 function renderLatest() {
@@ -1267,7 +1289,7 @@ function convoyDetail(c, key, ix, ctx) {
   // Outstanding first, closed after — the same reason the in-flight list groups by
   // status. Tracked entries carry no timestamp, so id is the tiebreak.
   const tracked = (Array.isArray(c.tracked) ? c.tracked : []).filter((t) => t && typeof t === "object");
-  const rows = byKey(tracked, (t) => `${String(t.status || "").toLowerCase() === "closed" ? "1" : "0"} ${t.id || ""}`)
+  const rows = byKey(tracked, (t) => `${String(t.status || "").toLowerCase() === "closed" ? "1" : "0"}\u0000${t.id || ""}`)
     .map((t) => {
       const closed = String(t.status || "").toLowerCase() === "closed";
       const agent = closed ? null : agentFor(ix, t.assignee);
@@ -1338,7 +1360,7 @@ function renderConvoys(s) {
   $("#convoys").innerHTML = errNote("convoys") + (items.length
     ? items.map((c) => convoyRow(c, ix, ctx)).join("")
     : empty(all.length ? "No convoy matches that filter" : "No convoys tracked"));
-  if (focused) $$("#convoys [data-convoy]").find((el) => el.dataset.convoy === focused)?.focus();
+  if (focused) restore($$("#convoys [data-convoy]").find((el) => el.dataset.convoy === focused));
 }
 
 // One delegated listener; #convoys is replaced wholesale on every render.
@@ -1861,7 +1883,7 @@ function renderMap(m) {
     const el = $("#map");
     el.innerHTML = html;
     mapRoving(el);
-    if (focused) $$("#map .gn").find((n) => n.dataset.node === focused)?.focus();
+    if (focused) restore($$("#map .gn").find((n) => n.dataset.node === focused));
   }
 }
 
@@ -1887,7 +1909,7 @@ function renderBacklog() {
   renderBlocked(m);
   renderBacklogFlight();
   renderClosed(m);
-  if (focused) $$("#view-backlog [data-bead]").find((el) => el.dataset.bead === focused)?.focus();
+  if (focused) restore($$("#view-backlog [data-bead]").find((el) => el.dataset.bead === focused));
 }
 
 function renderBacklogChips(m) {
@@ -2264,8 +2286,8 @@ function renderBoard() {
   el.scrollLeft = keep.l;
   el.scrollTop = keep.t;
   if (want) {
-    $$("#board [data-card], #board [data-lane], #board [data-more]")
-      .find((n) => (n.dataset.card || n.dataset.lane || n.dataset.more) === want)?.focus();
+    restore($$("#board [data-card], #board [data-lane], #board [data-more]")
+      .find((n) => (n.dataset.card || n.dataset.lane || n.dataset.more) === want));
   }
   paintPane(full);
 }
@@ -4354,6 +4376,31 @@ function mmdRemember(key, value) {
   return value;
 }
 
+/** The stage a diagram is drawn on, which is deliberately NOT the page (gc-tf5).
+
+    Mermaid measures text by laying it out, so it renders into a real element in a real
+    document — hand it nothing and it appends its working copy to the END OF <body>, in
+    normal flow, at the drawing's full height. A five-diagram plan therefore grew the
+    document by several thousand pixels for as long as the layout engine was busy and
+    then took it away again, and a reader who scrolled into that phantom tail was
+    clamped to the bottom of the page the moment it went: the "sometimes it shoots me
+    down to the bottom" this bead is about.
+
+    So the drawing happens on a stage of our own that is `position: fixed` — out of
+    flow, contributing nothing to the page's height, ever. It has to stay RENDERED
+    (`display: none` makes every getBBox() zero and mermaid measures with those), so it
+    is parked off to the side and clipped instead. See #mmd-stage in app.css. */
+function mmdStage() {
+  let host = document.getElementById("mmd-stage");
+  if (!host) {
+    host = document.createElement("div");
+    host.id = "mmd-stage";
+    host.setAttribute("aria-hidden", "true");
+    document.body.append(host);
+  }
+  return host;
+}
+
 /** Draw one diagram, off the document, and remember the answer either way. Nothing here
     is allowed to reject: the caller is a synchronous renderer building a plan, and the
     failure of a picture is a note on the page rather than an unhandled rejection. */
@@ -4364,16 +4411,21 @@ async function mmdDraw(key, text) {
     // last diagram, so it is set per render rather than once at load.
     mermaid.initialize(mmdConfig());
     const id = `mmd-r${(MMD_SEQ += 1)}`;
+    // Its own cell on the stage rather than the stage itself: a plan with five diagrams
+    // draws five at once, and mermaid empties whatever container it is handed.
+    const cell = document.createElement("div");
+    mmdStage().append(cell);
     let out;
     try {
       // `bindFunctions` is deliberately not called: it is what attaches a diagram's
       // `click` handlers, and strict mode having already refused them is not a reason
       // to keep the second door unlocked.
-      out = await mermaid.render(id, text);
+      out = await mermaid.render(id, text, cell);
     } finally {
       // The renderer measures text in a temporary element of its own. It usually takes
       // that away again; on a parse failure it does not always, and an orphan is a
-      // stray graphic sitting in the page.
+      // stray graphic sitting in the page. The cell goes either way — it is ours.
+      cell.remove();
       for (const stray of [id, `d${id}`]) document.getElementById(stray)?.remove();
     }
     mmdRemember(key, mmdClean(out && out.svg));
@@ -4453,19 +4505,40 @@ function planDiagram(b) {
   }
 }
 
+/** The drawing we already have of this diagram in the OTHER theme (gc-tf5).
+
+    The theme toggle changes the cache key, because mermaid bakes the palette into the
+    SVG — so for as long as the redraw takes, every picture in the plan was a cache miss
+    and collapsed back to a line of grey placeholder text. Six diagrams doing that at
+    once takes two thousand pixels out of the document under the reader, and a page that
+    short cannot hold their place: the browser clamps them to whatever bottom is left.
+
+    So the picture that is already drawn stands in for the one being drawn. It is the
+    same diagram at the same size in yesterday's colours for a moment, which is a far
+    smaller lie than the plan appearing to lose its diagrams. */
+function mmdOther(text, key) {
+  for (const t of ["dark", "light"]) {
+    const k = `${t}\n${text}`;
+    if (k !== key && MMD_CACHE.has(k)) return MMD_CACHE.get(k);
+  }
+  return null;
+}
+
 function mermaidFigure(b) {
   const text = b.text;
   const id = `mmd-src-${mmdHash(text)}`;
   const kind = mmdKind(text);
   const key = mmdKey(text);
-  const hit = text.length > MMD_MAX
+  const big = text.length > MMD_MAX
     ? { error: `The diagram is ${text.length} characters and the console draws up to `
         + `${MMD_MAX}. It is shown as text instead.` }
-    : MMD_CACHE.get(key);
-  if (!hit && !MMD_BUSY.has(key)) {
+    : null;
+  const drawn = big || MMD_CACHE.get(key);
+  if (!drawn && !MMD_BUSY.has(key)) {
     MMD_BUSY.add(key);
     mmdDraw(key, text);
   }
+  const hit = drawn || mmdOther(text, key);
   // Refused: the error where the picture would have been, and the source under it
   // permanently rather than behind a toggle — a diagram nobody can see is exactly when
   // its text stops being optional.
@@ -4753,9 +4826,103 @@ function plansDocHtml(m) {
     <div id="plans-prose"></div>`;
 }
 
-/** The document half, painted on its own. The page scrolls, not this element, so a
-    repaint keeps the reader's place for free — but focus does not, so the controls and
-    the scrollable blocks are found again by key like every other panel here.
+/* ---- nothing that arrives late may move the reader (gc-tf5) ----
+
+   The page scrolls this tab, not a box inside it, so a repaint that rebuilds the same
+   document at the same height keeps the reader's place for free. What does NOT keep it
+   is a repaint that rebuilds the document at a DIFFERENT height above the fold, and
+   three things on this tab do exactly that, none of them at a moment the reader chose:
+   a diagram finishing (a line of grey text becomes several hundred pixels of picture),
+   the "this plan changed while you were reading it" beat appearing at the top, and the
+   history signpost landing in the header. Each of those shoves the paragraph somebody
+   is half way through down the page.
+
+   Browsers have a tool for this and it does not cover us. Scroll anchoring is not
+   implemented in Safari at all — this console is read on a phone — and where it does
+   exist it is defeated by the repaint itself, which replaces #plans-doc wholesale and
+   so removes whatever node the engine had anchored to.
+
+   So it is done here, explicitly, and the correction is SELF-CANCELLING: the reference
+   block is measured before the rebuild and again after it, and the page is moved by the
+   difference. An engine that already compensated leaves a difference of zero and this
+   is a no-op; one that did not gets the same answer the other one reached.
+
+   The reference is found again by its position in the tree rather than by an id,
+   because none of these nodes has one — they are rebuilt from a plan's text on every
+   poll. A block whose path no longer resolves (the reader was inside the very diagram
+   that just changed shape) simply forfeits the correction rather than guessing. */
+const PL_BLOCKS = "#plans-doc > *, #plans-prose > *, #plans-doc .plan-sec > *";
+
+const planPath = (root, el) => {
+  const path = [];
+  for (let n = el; n && n !== root && n.parentElement; n = n.parentElement) {
+    path.unshift([...n.parentElement.children].indexOf(n));
+  }
+  return path;
+};
+
+/** The reference block: the first one that starts at or below the top of the window.
+
+    Deliberately NOT the block the top of the window is sitting inside, which is what a
+    browser's own scroll anchoring picks. On this tab that block is very often the thing
+    that is about to change size — a diagram at the top of the screen turning from a line
+    of placeholder text into a picture — and holding a block that is itself inflating
+    holds nothing: every word below it still moves. The first block BELOW the fold is the
+    first thing the reader is actually reading, and holding that one keeps the screenful
+    of text under it exactly where it was, however much the diagram above it grows.
+
+    A plan scrolled to its very end has no block below the fold; the last one stands in,
+    which is the same promise measured from the other side. */
+function planAnchor() {
+  const doc = $("#plans-doc");
+  if (!doc) return null;
+  let last = null;
+  for (const n of $$(PL_BLOCKS)) {
+    const top = n.getBoundingClientRect().top;
+    if (top >= 0) return { path: planPath(doc, n), top };
+    last = { path: planPath(doc, n), top };
+  }
+  return last;
+}
+
+function planReanchor(was) {
+  if (!was || !was.path.length) return;
+  const node = was.path.reduce((n, i) => (n ? n.children[i] : null), $("#plans-doc"));
+  if (!node) return;
+  const moved = node.getBoundingClientRect().top - was.top;
+  // A sub-pixel difference is rounding, not a jump, and scrolling by it would fight the
+  // browser for no gain.
+  if (Math.abs(moved) >= 1) window.scrollBy(0, moved);
+}
+
+/* The plan the document is currently showing. Choosing a different plan replaces the
+   whole document, and holding the previous one's reading position over the top of a
+   plan somebody just picked would be the same bug pointing the other way. */
+let PL_DRAWN = "";
+
+/** A plan somebody just picked starts at its beginning (gc-tf5).
+
+    The index is sticky, so a plan can be chosen from three screens down inside the last
+    one — and the window kept that pixel offset over a document that had just become the
+    words "reading the bead…". The browser then clamped it to what little was left,
+    which put the reader AT THE BOTTOM of a page with nothing on it, and then the prose
+    landed around them at some arbitrary depth. Both halves of that are the same fault:
+    a reading position from one document means nothing in another.
+
+    Only ever upwards. A reader already above the plan asked to be there. The gap is the
+    sticky index's own `top`, so the CSS stays the one place that number is written. */
+function planToTop() {
+  const el = $("#plans-doc");
+  const idx = $(".plans-index");
+  if (!el || !idx) return;
+  const gap = parseFloat(getComputedStyle(idx).top) || 0;
+  const y = Math.max(0, window.scrollY + el.getBoundingClientRect().top - gap);
+  if (window.scrollY > y) window.scrollTo(0, y);
+}
+
+/** The document half, painted on its own. Focus does not survive a rebuild, so the
+    controls and the scrollable blocks are found again by key like every other panel
+    here, and the reading position is put back explicitly — see above.
 
     Two steps, and the order is the point: the chrome around the plan is this console's
     own markup and is written with innerHTML like the rest of the page, then the plan
@@ -4764,6 +4931,8 @@ function plansDocHtml(m) {
     whatever the plan turned out to contain. */
 function paintPlansDoc(m) {
   const el = $("#plans-doc");
+  const key = planKey();
+  const held = PL_DRAWN === key ? planAnchor() : null;
   const d = document.activeElement && document.activeElement.dataset;
   // A diagram's own source toggle is keyed by the diagram rather than by position
   // (gc-8v0): a picture that finishes drawing changes how many scrollable blocks are in
@@ -4775,13 +4944,17 @@ function paintPlansDoc(m) {
   $("#plans-prose")?.append(plansProseNodes());
   $$("#plans-doc .pl-pre, #plans-doc .pl-tw, #plans-doc .pl-mmd-box")
     .forEach((n, i) => { n.dataset.pre = String(i); });
+  PL_DRAWN = key;
+  // Before the focus restore below, not after: putting the page back where the reader
+  // left it means the element about to be refocused is already on screen, so focus()
+  // has nothing to scroll to and the two cannot argue.
+  planReanchor(held);
   if (was) {
-    $$("#plans-doc [data-form], #plans-doc [data-mmd], #plans-doc [data-pre], "
+    restore($$("#plans-doc [data-form], #plans-doc [data-mmd], #plans-doc [data-pre], "
       + "#plans-doc [data-plan-raw]")
       .find((n) => (n.dataset.form ? `f:${n.dataset.form}`
         : n.dataset.mmd ? `m:${n.dataset.mmd}`
-          : n.dataset.pre ? `p:${n.dataset.pre}` : "r:1") === was)
-      ?.focus();
+          : n.dataset.pre ? `p:${n.dataset.pre}` : "r:1") === was));
   }
 }
 
@@ -4805,8 +4978,8 @@ function renderPlans() {
   idx.innerHTML = plansIndexHtml(m, shown, all, hid);
   idx.scrollTop = top;
   if (want) {
-    $$("#plans-index [data-plan]")
-      .find((n) => key2(n.dataset.rig, n.dataset.plan) === want)?.focus();
+    restore($$("#plans-index [data-plan]")
+      .find((n) => key2(n.dataset.rig, n.dataset.plan) === want));
   }
 
   const mine = state.form && state.form.host === "plans";
@@ -4846,7 +5019,7 @@ function paintPlanChips(el, html) {
   const held = el.contains(document.activeElement) ? document.activeElement.dataset : null;
   const was = held ? held.plrig || held.plst || "" : "";
   el.innerHTML = html;
-  if (was) $$("[data-plrig], [data-plst]", el).find((n) => (n.dataset.plrig || n.dataset.plst) === was)?.focus();
+  if (was) restore($$("[data-plrig], [data-plst]", el).find((n) => (n.dataset.plrig || n.dataset.plst) === was));
 }
 
 /** The status chips: the two groupings, then every status the plans in hand actually
@@ -4885,6 +5058,7 @@ function selectPlan(rig, id) {
   state.planHist = null;
   state.planLanded = backlogLanded();
   renderPlans();
+  planToTop();
   pullPlan();
   // A second fetch, and a second read entirely: the prose above is a dict lookup the
   // backlog refresh already filled, the history below is a `bd` call that has to be
@@ -5609,8 +5783,10 @@ function renderAgents(s) {
   $("#agents").innerHTML = errNote("status") + errNote("panes") + errNote("dogs")
     + errNote("flight") + (agents.length ? rows : empty("No agents"));
   restoreScroll($("#watch-screen"), keep);
-  if (focused) $$("#agents [data-agent], #agents [data-watch]")
-    .find((el) => (el.dataset.agent || el.dataset.watch) === focused)?.focus();
+  if (focused) {
+    restore($$("#agents [data-agent], #agents [data-watch]")
+      .find((el) => (el.dataset.agent || el.dataset.watch) === focused));
+  }
 }
 
 /** Whether a scroller is parked at the tail, and where it is if not. */
