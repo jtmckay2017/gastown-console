@@ -455,6 +455,17 @@ ANSWERED = answers.MARK
 # caused it, directly under it, in the order the two were written.
 RESPONSE = respond.MARK
 RESPONSE_FAILED = respond.FAIL_MARK
+# ...and the last of them is the only one written by neither a human nor this console:
+# gt's own back-link from a bead to the merge request that carries its work (gc-ovv —
+# mq_submit.go and done.go both write it, verbatim, on every submission). Restated here
+# rather than imported, because gastown is not a module this console can import and a
+# regex over one line is not a format being parsed. It is recognised for two reasons: it
+# is the ONLY durable trace that a bead ever reached review — the merge request itself is
+# an ephemeral wisp and is compacted away, where this comment is permanent — and
+# unlabelled it sat in the decisions list as somebody's Note, which is the one thing this
+# classifier must not do to a comment whose meaning is exact. Anchored at the head like
+# every prefix above it: "MR created:" three paragraphs down is prose.
+MR_MADE = re.compile(r"^MR created:\s*(\S+)")
 
 # How much of a comment a RETRACTION signal has to appear in. A retraction announces
 # itself: every one this town has written opens with the word — "CORRECTION to my
@@ -490,11 +501,14 @@ def _classify(text, notes, said):
     """(kind, the words that decided it). "note" means nothing matched, which is most
     comments and is not a judgement about their worth.
 
-    A review and a set of answers are the two kinds here that are not guesses at all:
-    `notes` and `said` are what review.py's and answers.py's own parsers got out of the
-    body, so the label is "this parsed as one" rather than "this looks like one". A
-    comment opening with either word that does not parse is somebody's prose and is
-    classified below with everything else."""
+    Every kind but two is an exact match rather than a guess. A review, a set of
+    answers, an approval, a closure, a dispatched response and gt's own merge-request
+    back-link are all formats written by a PROGRAM: `notes` and `said` are what
+    review.py's and answers.py's own parsers got out of the body, so the label is "this
+    parsed as one" rather than "this looks like one", and the rest are matched by prefix
+    at the head. A comment opening with one of those words that does not parse is
+    somebody's prose and is classified below with everything else. Only the two SIGNALS
+    patterns are reading English."""
     head = text.lstrip()
     if notes:
         return "review", f"{REVIEW} — {len(notes)} note{'' if len(notes) == 1 else 's'}"
@@ -512,6 +526,9 @@ def _classify(text, notes, said):
         return "response", RESPONSE
     if head.startswith(RESPONSE_FAILED):
         return "response-failed", RESPONSE_FAILED
+    made = MR_MADE.match(head)
+    if made:
+        return "mr", made.group(0)
     for kind, pattern in SIGNALS:
         # A decision can be stated anywhere in a comment — "REJECTED: freezing all three
         # at once" three paragraphs down is still the decision. A retraction may only be
@@ -566,6 +583,13 @@ def _decisions(rows):
             "by": str(c.get("author") or "").strip(),
             "kind": kind,
             "signal": signal,
+            # The merge request this bead's work went out as, for the one comment that
+            # names one. It is carried as a field rather than left in the text because
+            # the journey strip joins on it against the `mq` read — "is this MR still
+            # in the queue" is the difference between in review and merged — and a
+            # front end re-parsing gt's sentence would be a second copy of the format
+            # this classifier exists to own.
+            "mr": (MR_MADE.match(text.lstrip()).group(1) if kind == "mr" else ""),
             "head": (f"{len(notes)} note{'' if len(notes) == 1 else 's'} on this plan"
                      if notes else
                      f"{len(said)} question{'' if len(said) == 1 else 's'} answered"

@@ -29,6 +29,7 @@ import flight
 import history
 import latest
 import models
+import mq
 import panes
 import queued
 import questions
@@ -157,6 +158,15 @@ def open_questions():
     return questions.state(_last("backlog"), _status(), TOWN)
 
 
+def merge_queues():
+    """The "mq" read: which beads are in each rig's merge queue right now. The smallest
+    read here and the only one that draws no panel of its own — it decorates the Plans
+    tab's journey strip the way `models` decorates the agent lists. It exists because
+    `gt done` closes the source bead when the work is SUBMITTED, so nothing on a closed
+    bead can tell "in review" from "merged" and only the queue can. See mq.py."""
+    return mq.state(run_gt, _status()) if _status() is not None else (None, COLD)
+
+
 def latest_runs():
     """The "latest" read: what each rig declares as "the latest, running", and what its
     current or last run of it did. Two small files and a seek to the end of a log per rig
@@ -206,6 +216,15 @@ READS = {
     # because an answer recorded on one tab must show up in the cross-plan list on the
     # other well before three minutes have passed.
     "questions":   (open_questions, 60),
+    # The third half of a plan, and the only part of one that is not written on the bead
+    # at all: whether its merge request is still in the queue. Paired with `history`
+    # above rather than with the 20s work reads — the two of them are what the Plans tab
+    # draws its journey strip from, and a visible skew between them would read as a bug.
+    # A merge takes minutes rather than seconds, so 30s is well inside what an operator
+    # watching their own bead land would notice. One `gt mq list` per rig: 1.4s for the
+    # two rigs in this town, measured, which is the same order as `queue` beside it. See
+    # mq.py.
+    "mq":          (merge_queues, 30),
     # Faster than its own cost would demand, because this is the one panel somebody sits
     # and watches: it is the progress of a build they just started, and a twenty-minute
     # Unity step with a thirty-second heartbeat reads as a hung console. Cheap enough to

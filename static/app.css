@@ -1320,6 +1320,78 @@ h6.pl-h { font-size: 13px; font-weight: 650; letter-spacing: 0; color: var(--mut
    a way to read one — and it is not a way to revise one either (gc-m2f). Only the field
    the loop is about, only on this surface, and still resizable from either end. */
 .plans-form textarea[data-edit="design"] { min-height: 20rem; }
+/* ---------- one bead's whole journey (gc-ovv) ----------
+   Above the plan, because "where is this and how settled is it" are the two questions
+   you have before you have read a word. Seven phases, each carrying its state IN WORDS
+   as well as in a colour and a glyph — the segments are not buttons and nothing here is
+   revealed by a pointer, so the only recovery path for a two-word answer is the
+   expander under the bar, which is a real control (constraint 3). */
+.plan-journey {
+  margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-soft);
+}
+/* A grid rather than a wrapping flex row, because the segments are a SEQUENCE: equal
+   columns keep them reading left to right at every width, where flex-basis stretches
+   whatever landed on the last row into two enormous boxes and the order stops being
+   legible. `auto-fit` puts all seven on one line on a desk and folds them into even
+   rows on a narrow screen without a second breakpoint deciding how many. */
+.jrn-bar {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); gap: 6px;
+  margin: 0; padding: 0; list-style: none;
+}
+.jrn {
+  min-width: 0; padding: 6px 9px;
+  border: 1px solid var(--border-soft); border-radius: var(--radius-sm);
+  background: var(--surface-2); color: var(--muted);
+}
+.jrn-name { display: block; font-size: 12.5px; font-weight: 600; color: var(--text); }
+.jrn-state { display: block; font-size: 11px; line-height: 1.45; }
+/* The glyph is the third telling, after the word and the colour, and it is the one that
+   survives a greyscale screen — so it is never the only one either. */
+.jrn-mark { font-size: 11px; margin-right: 4px; }
+/* The glyph's colour travels with the state class, because the same class names are on
+   the evidence rows below — the BOX styling below is scoped to the bar, since a row in
+   a list is not a segment and a border around one reads as a box that came loose. */
+.jrn-done .jrn-mark { color: var(--green); }
+.jrn-now .jrn-mark { color: var(--blue); }
+.jrn-unknown .jrn-mark { color: var(--yellow); }
+.jrn-bar .jrn-now {
+  border-color: var(--blue); background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+.jrn-now .jrn-state { color: var(--text); font-weight: 600; }
+/* Skipped and not-yet are both "nothing happened", and they mean opposite things — one
+   is behind the frontier and settled, the other is ahead of it and still to come. The
+   dash tells them apart without colour, and the words say it outright. */
+.jrn-skipped { color: var(--faint); }
+.jrn-bar .jrn-skipped { border-style: dashed; }
+.jrn-skipped .jrn-name { color: var(--muted); font-weight: 500; }
+.jrn-pending { color: var(--faint); }
+.jrn-bar .jrn-pending { background: none; }
+.jrn-pending .jrn-name { color: var(--muted); font-weight: 500; }
+/* Not known is not a phase that did not happen — it is the console admitting it could
+   not read something, which is a louder state than either of the two above. */
+.jrn-bar .jrn-unknown { border-style: dotted; border-color: var(--yellow); }
+.jrn-said {
+  margin-top: 8px; font-size: 13px; line-height: 1.5; color: var(--text);
+}
+.plan-journey .plan-hist-line { margin-top: 6px; }
+.jrn-why-btn { margin-top: 8px; }
+.jrn-why {
+  margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface-2);
+}
+.jrn-why-list { margin: 8px 0 0; padding: 0; list-style: none; }
+.jrn-wrow + .jrn-wrow { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-soft); }
+.jrn-whead {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  font-size: 12.5px;
+}
+.jrn-whead .badge { text-transform: none; }
+.jrn-wwhy {
+  margin-top: 3px; font-size: 12.5px; line-height: 1.55; color: var(--muted);
+  max-width: 74ch; overflow-wrap: anywhere;
+}
+
 /* ---------- how the plan changed, and what was decided (gc-tmj) ----------
    Below the plan and below the form, because it is reference material and the form is
    the act that follows reading. The signpost that gets a reader here lives in the plan's
@@ -1672,6 +1744,11 @@ h6.pl-h { font-size: 13px; font-weight: 650; letter-spacing: 0; color: var(--mut
   }
   .rv-note { padding: 9px 10px; }
   .rv-text { font-size: 14px; }
+  /* Seven phases in a row is unreadable at this width; two per row is a glance, and the
+     segments grow rather than shrink because they are the thing being read. */
+  .jrn-bar { grid-template-columns: repeat(2, 1fr); }
+  .jrn { padding: 8px 10px; }
+  .jrn-why-btn { padding: 9px 14px; }
 }
 
 /* ---- the questions a plan asks (gc-cgp) ----

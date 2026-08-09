@@ -93,7 +93,7 @@ def _flight(id_, title, priority, status, assignee, rig, type_="task", **ago):
 
 
 def _bead(id_, title, type_, priority, status="open", parent=None, assignee="",
-          reason="", desc="", blocked_by=(), more=False, plan=False, **ago):
+          reason="", desc="", blocked_by=(), more=False, plan=False, labels=(), **ago):
     """One entry of the `backlog` read, shaped exactly as backlog._project() returns it
     — already trimmed, empty fields absent rather than null, and prose (`desc`,
     `close_reason`) only where prose is the answer."""
@@ -104,6 +104,10 @@ def _bead(id_, title, type_, priority, status="open", parent=None, assignee="",
         out["closed_at"] = at
     for key, value in (("parent", parent), ("assignee", assignee),
                        ("close_reason", reason), ("desc", desc),
+                       # Carried for one reason and it is the journey strip's (gc-ovv):
+                       # `research` on a bead is one of the two ways research gets asked
+                       # for, and it is the only trace of that request there is.
+                       ("labels", list(labels)),
                        ("blocked_by", list(blocked_by))):
         if value:
             out[key] = value
@@ -192,6 +196,10 @@ def prose(backlog_block):
               work does not take that on trust, and the demo is the only harness here.
       wp-122  a blocked card, so the pane's blocked-by list has something real above
               prose that says what the block is actually about.
+      ba-33   the journey strip's two ends (gc-ovv). Both carry a plan because they are on
+      ba-29   the Plans tab, and both are deliberately SHORT: what they are for is the
+              phase they land in, not the prose, and a third long plan here would only
+              slow the demo down.
       wp-90   closed with a reason, and notes underneath it — the retro case.
       hq-33p  THE PLANS TAB'S OTHER CASE (gc-6z8): a plan that is FINISHED. Most plans a
       wp-98   town has ever written are, which is why that tab opens on the ones that
@@ -452,6 +460,25 @@ OPEN QUESTIONS
                         "write down which side is authoritative.",
                 "notes": "Toast: the ledger is authoritative. Two of the three reports "
                          "are the same bug seen from different currencies.",
+            },
+            # The journey strip's two ends (gc-ovv). Both are short on purpose: what
+            # these two fixtures are for is the phase they land in, not the prose, and a
+            # second fourteen-kilobyte plan here would only slow the demo down.
+            "ba-33": {
+                "design": "Delete `InvoiceRendererV1` and the two templates only it "
+                          "reads. Every caller has been on v2 since the tax-id "
+                          "backfill; the v1 path is reached by one test and nothing "
+                          "else.",
+                "acceptance": "No import of InvoiceRendererV1 remains, and the invoice "
+                              "golden files are byte-identical before and after.",
+            },
+            "ba-29": {
+                "design": "Backfill the customer tax ids we already hold in the billing "
+                          "profile but never copied onto the customer record. Read-only "
+                          "against the profile, one write per customer, resumable.",
+                "acceptance": "Every customer with a tax id on their billing profile "
+                              "has the same id on their customer record, and re-running "
+                              "the backfill writes nothing.",
             },
         },
         "mobile_app": {
@@ -746,6 +773,12 @@ def _history(status=None):
                          not only a field. The version beside it shows the same closure
                          from the other side: status moving to closed and the reason
                          being written, marker and all.
+      billing_api/ba-33  and ba-29 beside it: ONE fixture in two halves (gc-ovv). Both
+      billing_api/ba-29  closed, both carrying gt's own "MR created:" back-link, and only
+                         the `mq` fixture separates them — ba-33's merge request is still
+                         in the queue and ba-29's is gone. That is the journey strip's
+                         in-review-versus-merged distinction, which nothing either bead
+                         says about itself can answer.
     """
     freeze_was = (
         "Three rigs want to cut a release in the same week and two of them share a\n"
@@ -1035,6 +1068,60 @@ def _history(status=None):
                     {"notes": 3, "answers": 0, "open": 0}, _ago(minutes=39), "127.0.0.1",
                     1, "billing_api", "ba-34",
                     "Retry webhook deliveries with exponential backoff"), {"minutes": 39}),
+            ]),
+        },
+        # THE TWO ENDS OF A JOURNEY (gc-ovv), and they are one fixture pair rather than
+        # two beads that happen to be closed. Both went out as a merge request, so both
+        # carry gt's own back-link comment — "MR created: <wisp>", written verbatim by
+        # `gt done`, which is the ONLY durable evidence that a bead ever reached review
+        # once the merge request itself has been compacted away. What separates them is
+        # the `mq` fixture below: ba-33's request is still in billing_api's queue and
+        # ba-29's is not. Same bead shape, same comment, opposite verdicts — which is
+        # exactly the distinction `gt done` destroys by closing a bead at submission
+        # time, and the only place it can be checked without a town.
+        "billing_api/ba-33": {
+            "rig": "billing_api", "id": "ba-33", "commits": 1204, "truncated": False,
+            "error": None, "decisionsError": None,
+            "versions": [
+                _rev("billing_api/Nux",
+                     {"status": {"kind": "value", "was": "in_progress", "now": "closed"}},
+                     hours=2),
+                _rev("billing_api/Nux",
+                     {"status": {"kind": "value", "was": "hooked", "now": "in_progress"}},
+                     hours=6),
+                _rev("mayor", {"status": {"kind": "value", "was": "open", "now": "hooked"},
+                               "assignee": {"kind": "value", "was": "",
+                                            "now": "billing_api/Nux"}}, hours=8),
+                _first("mayor", ["design", "acceptance"],
+                       {"title": "Retire the v1 invoice renderer",
+                        "status": "open", "priority": "2", "type": "task"}, days=1),
+            ],
+            "decisions": _decisions([
+                ("mayor",
+                 "Chose to delete it rather than deprecate it. A deprecation warning "
+                 "nobody reads is a second renderer we still have to keep compiling, "
+                 "and the only caller left is a test of the renderer itself.",
+                 {"hours": 9}),
+                ("billing_api/Nux", "MR created: ba-wisp-77c", {"hours": 2}),
+            ]),
+        },
+        "billing_api/ba-29": {
+            "rig": "billing_api", "id": "ba-29", "commits": 1204, "truncated": False,
+            "error": None, "decisionsError": None,
+            "versions": [
+                _rev("billing_api/Toast",
+                     {"status": {"kind": "value", "was": "in_progress", "now": "closed"},
+                      "reason": history._field_diff("reason", "", "Merged in #477.")},
+                     hours=7),
+                _rev("mayor", {"status": {"kind": "value", "was": "open", "now": "hooked"},
+                               "assignee": {"kind": "value", "was": "",
+                                            "now": "billing_api/Toast"}}, days=1),
+                _first("mayor", ["design", "acceptance"],
+                       {"title": "Backfill missing customer tax ids",
+                        "status": "open", "priority": "2", "type": "chore"}, days=3),
+            ],
+            "decisions": _decisions([
+                ("billing_api/Toast", "MR created: ba-wisp-31a", {"hours": 8}),
             ]),
         },
         # Read against the cap. billing_api commits often enough that `bd history` ran
@@ -1451,10 +1538,18 @@ def fixtures():
                   "Deleting the original instead — filed as wp-111.", days=3),
         ], scaffolding=1),
         _backlog_rig("billing_api", [
+            # THE RESEARCH CASE (gc-ovv). The `research` label is one of the two ways
+            # mol-idea-to-plan says research gets asked for, and it is the only trace
+            # that it was — the step is told to write its findings into the plan itself,
+            # so a finished pass leaves nothing to read. This bead is what makes the
+            # journey strip's "asked for, and nothing records the answer" reachable
+            # without a town, and it is a plausible ask: rounding rules for split money
+            # are a solved problem with a name, which is exactly what that step is for.
             _bead("ba-30", "Ledger correctness for split refunds", "epic", 1,
                   desc="Three separate reports of totals drifting by a cent, all of them "
                   "on refunds split across two payment methods. Treat the rounding rule "
-                  "as the deliverable, not each symptom.", plan=True, hours=1),
+                  "as the deliverable, not each symptom.", plan=True,
+                  labels=["research"], hours=1),
             _bead("ba-40", "Reconcile split-refund rounding against the ledger", "bug", 0,
                   "in_progress", parent="ba-30", assignee="billing_api/Toast", minutes=22),
             _bead("ba-31", "Invoice totals drift by a cent on split refunds", "bug", 0,
@@ -1472,8 +1567,20 @@ def fixtures():
             _bead("ba-34", "Retry webhook deliveries with exponential backoff", "feature",
                   2, plan=True, hours=12),
             _bead("ba-38", "Drop the legacy /v1 pricing endpoint", "chore", 3, hours=30),
+            # THE IN-REVIEW CASE (gc-ovv), and the reason the `mq` read exists at all:
+            # `gt done` CLOSES a bead when the work is submitted, so this one is closed
+            # and its merge request is still sitting in billing_api's queue below. A
+            # strip that read closed_at as "merged" would tell the operator this landed.
+            _bead("ba-33", "Retire the v1 invoice renderer", "task", 2, "closed",
+                  parent="ba-30", assignee="billing_api/Nux", plan=True,
+                  reason="Closed", hours=2),
+            # ...and the other side of the same coin: closed, went out as a merge
+            # request, and that request is no longer in the queue. This is the only
+            # shape that reads as MERGED, and the two beads have to sit side by side or
+            # the difference between them is untestable.
             _bead("ba-29", "Backfill missing customer tax ids", "chore", 2, "closed",
-                  parent="ba-30", reason="Merged in #477.", hours=7),
+                  parent="ba-30", assignee="billing_api/Toast", plan=True,
+                  reason="Merged in #477.", hours=7),
         ]),
         # A parked rig still has a backlog, and a ceremony is exactly when somebody
         # wants to look at it.
@@ -1593,6 +1700,29 @@ def fixtures():
         # Every open question in every plan, and which have been answered (gc-cgp).
         # Derived from the two fixtures above rather than written out — see _questions().
         "questions": _questions(backlog, _history(status)),
+        # Which beads are in each rig's merge queue right now — the read that draws no
+        # panel of its own and answers exactly one question for the journey strip: is
+        # this closed bead in review, or did it merge. See mq.py, and the pair of
+        # billing_api fixtures in _history() that this is the other half of.
+        #
+        # All three rig states are here because they are three different answers and
+        # only one of them is "no". billing_api is holding ba-33's request, so that
+        # bead reads as IN REVIEW while ba-29 beside it — same shape, same back-link
+        # comment, no request in the queue — reads as MERGED. web_platform's queue is
+        # empty, which is the ordinary state of a town that is keeping up. mobile_app
+        # is parked, so its refinery is not running and its queue cannot be READ at
+        # all — and that is deliberately not the same as an empty one: a queue nobody
+        # could read must never promote a closed bead to merged, and the strip has to
+        # say "not known" instead.
+        "mq": {"rigs": {
+            "web_platform": {"mrs": {}, "error": None},
+            "billing_api": {"mrs": {"ba-33": {
+                "id": "ba-wisp-77c", "at": _ago(hours=2), "status": "open",
+                "branch": "polecat/Nux/ba-33", "target": "main", "worker": "Nux"}},
+                "error": None},
+            "mobile_app": {"mrs": {},
+                           "error": "no refinery is running for mobile_app"},
+        }},
         # Built last of the panels because it reads two of the others — see _queue().
         "queue": _queue(status, backlog),
         # Every list below arrives deliberately out of order — the console sorts each one
