@@ -16,6 +16,37 @@ twenty lines by hand instead.
 Runtime floor is Python 3.9 and a modern browser. `static/app.js` is one plain `<script src>`,
 not a module; `static/app.css` is hand-written CSS with custom properties.
 
+### The one carve-out: vendored static assets
+
+**Amended 2026-08-08 by the operator, directly.** He was asked whether to vendor mermaid for
+diagram rendering in the Plans tab and said: *"i dont mind vendoring. as long as it is safe
+code and ships well"*, then *"Approve we need this to be a good app."*
+
+A committed static file is not the thing this constraint was written against. It breaks no
+install step, needs no toolchain, and survives `git clone && python3 server.py`. What the
+constraint protects is the *absence of a build*, and a vendored file honours that.
+
+So a vendored asset is permitted when ALL of these hold:
+
+* **pinned and committed** — an exact version, in the repo, not fetched at run time
+* **served locally** from `/static` — never a CDN. This is a localhost tool; a CDN is both a
+  privacy leak and an outage waiting to happen, and it breaks working offline
+* **recorded** — source URL, version and SHA-256 in a comment beside it. A vendored file whose
+  provenance nobody can check is worse than a dependency
+* **loaded lazily** if it is large, so panels that do not need it do not pay for it
+
+Anything failing those is still a hold, and the refinery should hold it. A CDN link, an
+unpinned file, or one with no recorded hash is exactly what constraint 1 exists to stop.
+
+Hand-write it when hand-writing is reasonable — the markdown renderer is hand-rolled and
+stays that way. Vendor when it plainly is not: mermaid is ~1&nbsp;MB of layout algorithms and
+writing it by hand is not an engineering trade, it is a joke.
+
+*Why this section exists:* the refinery refused to merge the mermaid MR because the constraint
+as written forbade it, and refused to accept the mayor relaying the operator's approval —
+correctly, since the doc reserved that call for the operator. The judgement was right and the
+document was stale. Amending it is the fix; overriding it would not have been.
+
 ## Hard constraint 2: never shell out on a *read* path
 
 `gt status` takes seconds, and concurrent `gt` calls contend on the Dolt server. Every read
@@ -420,9 +451,11 @@ beat that says when an agent revised it mid-read (gc-e71). Since gc-cmk that ren
 **markdown** — enough of it for an engineering document and no more: headings, emphasis,
 inline code, fenced blocks that keep their language, nested lists, tables, blockquotes,
 rules and links. Not in scope, and not by omission: HTML passthrough, footnotes, task
-lists and remote images. Diagrams in a plan are still out of scope for now — every
-renderer for one is a dependency (gc-8v0 is the bead that argues that case, and it depends
-on a fence keeping its info string, which is why `data-lang` is on the `<code>`).
+lists and remote images. Diagrams in a plan are not drawn yet, but they are no longer
+*barred*: every renderer for one is a dependency, and the operator has since sanctioned
+vendoring one — see the carve-out under constraint 1, which that work is held to like any
+other vendored asset. gc-8v0 is the bead, and it depends on a fence keeping its info
+string, which is why `data-lang` is on the `<code>`.
 
 **It opens on the plans that are not closed, and that default is the feature** (gc-6z8). A
 town finishes most of what it plans — nineteen plans, two of them live, the first time this
