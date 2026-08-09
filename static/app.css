@@ -68,7 +68,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .topbar {
   position: sticky; top: 0; z-index: 30;
   display: flex; align-items: center; gap: 16px;
-  padding: 10px 16px; padding-top: max(10px, env(safe-area-inset-top));
+  /* `main` below is a 1400px measure centred in the viewport; these two bars are
+     full-bleed, because their background and their bottom rule have to reach the edge of
+     the screen. Above 1400px that left the town name and the tab strip hard against the
+     left edge while everything they label began ~250px in — measured at 1900px, and the
+     "whole grid is displaced right" half of gc-601's defect 4. The bar stays full-bleed
+     and its CONTENTS take main's measure: the same 16px inset up to 1400px, and past
+     that whatever centring costs. */
+  padding: 10px max(16px, calc((100% - 1400px) / 2 + 16px));
+  padding-top: max(10px, env(safe-area-inset-top));
   background: color-mix(in srgb, var(--bg) 88%, transparent);
   backdrop-filter: saturate(180%) blur(12px);
   border-bottom: 1px solid var(--border);
@@ -124,7 +132,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* ---------- tabs ---------- */
 .tabs {
   position: sticky; top: 55px; z-index: 25;
-  display: flex; gap: 2px; padding: 0 12px;
+  /* Same measure as the topbar above it; see the note there. 12px rather than 16 because
+     a tab carries 12px of its own padding, which is the inset this strip has always had. */
+  display: flex; gap: 2px; padding: 0 max(12px, calc((100% - 1400px) / 2 + 12px));
   background: var(--bg); border-bottom: 1px solid var(--border);
   overflow-x: auto; scrollbar-width: none;
 }
@@ -195,12 +205,45 @@ main { max-width: 1400px; margin: 0 auto; padding: 18px 16px 28px; }
   display: flex; align-items: center; gap: 12px;
   padding: 10px 12px; border-radius: var(--radius-sm);
   border: 1px solid transparent;
+  /* Declared here rather than on each row class, because a row that forgot to say it
+     did not fall back to "like every other row" — it fell back to the UA stylesheet
+     (gc-601). `.plan-row` said it and the question rows in "Waiting on you" did not, so
+     three cards on the Plans tab rendered their text centred and ragged while every
+     other row on the page was flush left. Both current users are buttons and the next
+     one will be too. */
+  text-align: left;
 }
+/* The other half of the same trap, and the reason `.plan-row` carried `width: 100%` all
+   along without saying why: a <button> will not lay out narrower than its own contents,
+   so a row whose badges are wider than the column does not shrink — it sticks out of it.
+   That is what put a horizontal scrollbar along the bottom of the sticky index column,
+   which is the bottom of the viewport (gc-601, defect 4): `.q-wait-row` measured 465px
+   inside a 298px column. `.row-side`'s cap below stops the badges getting that wide in
+   the first place; this stops any row that still does from widening its container. */
+button.row { width: 100%; }
 .card-body .row + .row { border-top: 1px solid var(--border-soft); border-radius: 0; }
 .row-card { background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow); }
 .row-card:hover { border-color: var(--faint); }
 .row-main { min-width: 0; flex: 1; }
-.row-side { display: flex; align-items: center; gap: 8px; flex: none; }
+/* The badges. `.row-main` beside them is `flex: 1`, i.e. basis ZERO — it claims no width of
+   its own and lives on what is left over. So whatever this block takes is simply gone, and
+   this block used to be `flex: none` and took its whole max-content width. Three badges on
+   a plan row (P1 / closed / "closed recently — not filed") come to 260px in a 298px row:
+   the title got the remainder, ten pixels, and wrapped at ONE CHARACTER PER LINE, forty rows
+   tall (gc-601). The row it did that to was precisely the row gc-43d exists to make readable.
+   The CAP is the fix, and it has to be a cap rather than a shrink factor for the same reason:
+   with a zero-basis title there is no deficit for shrinking to divide, so `flex-wrap` — which
+   was already on the plan rows — could never fire either. A wrapping container only wraps
+   when something makes it narrower than its contents, and nothing here ever did.
+   Half the row is that something. Under it nothing changes: a two-badge row lays out exactly
+   as it always has. Over it the badges wrap onto a second line and the title keeps the other
+   half. A row wraps its BADGES, never its title. Nothing clips — a badge is `white-space:
+   nowrap`, so its own min-content is the floor, and the one badge that is a sentence rather
+   than a word says so itself (see `.badge.stand`). */
+.row-side {
+  display: flex; align-items: center; gap: 8px;
+  flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; max-width: 50%;
+}
 /* A row's title is the payload, so it wraps rather than ending in an ellipsis: it used
    to clip on anything wider than a phone, which meant the one thing a row exists to say
    was the one thing you could not finish reading (gc-uu8). `.wrap` is kept because the
@@ -1037,14 +1080,14 @@ main { max-width: 1400px; margin: 0 auto; padding: 18px 16px 28px; }
   font-size: 11.5px; line-height: 1.45; color: var(--text);
 }
 .plans-list { gap: 4px; }
+/* No `width`, no `text-align`: both are on `.row` now, where every row gets them. */
 .plan-row {
-  width: 100%; text-align: left; background: none; border: 1px solid transparent;
+  background: none; border: 1px solid transparent;
   cursor: pointer; align-items: flex-start;
 }
 .plan-row:hover { background: var(--surface-2); border-color: var(--border-soft); }
 .plan-row:focus-visible { outline: 2px solid var(--blue); outline-offset: -3px; }
 .plan-row .dot { margin-top: 5px; }
-.plan-row .row-side { flex-wrap: wrap; justify-content: flex-end; }
 /* The row that is open. Marked by a border and a background AND by aria-pressed — never
    by colour alone, and the document beside it names the same bead in its heading. */
 .plan-row.is-on {
@@ -1110,8 +1153,13 @@ main { max-width: 1400px; margin: 0 auto; padding: 18px 16px 28px; }
 /* The standing badge, on index rows and in the block above. Colour is never the carrier
    — `standingWords()` puts the same fact in words inside the badge itself — so these
    only separate the two that keep a plan in the reading list from the two that file it
-   away, and the dashed border says "nobody filed this" a second way. */
-.badge.stand { text-transform: none; letter-spacing: 0; }
+   away, and the dashed border says "nobody filed this" a second way.
+   It is also the one badge that is a SENTENCE rather than a word — "closed recently — not
+   filed", "superseded by ma-12" — so it is the one badge allowed to wrap. `.badge`'s
+   nowrap is right for "P1" and "open", which have nowhere to break; here it made a
+   26-character phrase an unbreakable 180px block in a 298px row, which is how it came to
+   be sharing a row with a title one character wide (gc-601). */
+.badge.stand { text-transform: none; letter-spacing: 0; white-space: normal; }
 .badge.st-reading {
   background: color-mix(in srgb, var(--blue) 14%, transparent);
   border-color: color-mix(in srgb, var(--blue) 40%, transparent); color: var(--blue);
@@ -1533,9 +1581,12 @@ h6.pl-h { font-size: 13px; font-weight: 650; letter-spacing: 0; color: var(--mut
   /* The whole row is the expand affordance — keep it a comfortable thumb target,
      and let the badges wrap instead of squeezing the name off the row. */
   .agent-row, .bead-row, .exp-row { min-height: 56px; }
+  /* The wrapping itself is on `.row-side` at every width now (gc-601) — a phone-only
+     copy of it was a copy of a rule that was never phone-specific. What is left here is
+     the phone's tighter gap. */
   .agent-row .row-side,
   .bead-row .row-side,
-  .exp-row .row-side { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .exp-row .row-side { gap: 6px; }
   /* Three bead sections stacked on a phone; the prose gets less of the viewport so the
      row you expanded and the one after it are both still on screen. */
   .prose-box { max-height: 180px; }

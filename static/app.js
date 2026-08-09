@@ -7077,9 +7077,15 @@ function planQuestion(b) {
         ? "None of the options is required. A third answer is a perfectly good answer, "
           + "and it travels to the agent with the question and the options above it."
         : "It travels to the agent with the question above it, so it can be a sentence."]),
+    // The same condition as the label and the hint above it, for the same reason: with no
+    // options offered there is nothing to be "neither" of, and a placeholder that names
+    // options the question never had contradicted its own label one line above it
+    // (gc-601). Every question the town had written by hand was of that kind.
     pel("textarea", { id, class: "q-text", rows: "3", "data-qact": "typing", "data-q": key,
       "aria-describedby": `${id}-hint`, maxlength: String(Q_TEXT_MAX),
-      placeholder: "Neither — what I actually want is…" }, [held ? held.text : ""]),
+      placeholder: b.options.length
+        ? "Neither — what I actually want is…"
+        : "Answer in your own words…" }, [held ? held.text : ""]),
   );
   if (held) {
     kids.push(pel("div", { class: "q-acts" }, [
