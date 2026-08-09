@@ -146,6 +146,47 @@ def _answers(repo, ident):
     return out, None
 
 
+def apply_answer(panel, rig, ident, comment):
+    """Fold answers the console just recorded into the cached panel, and hand back a NEW
+    panel dict. Same shape and same bargain as history.apply_comment(): `bd` has already
+    answered, `mark_due("questions")` follows, and the authoritative read overwrites this
+    a beat later.
+
+    It exists because of what this panel IS. A question that has just been answered is no
+    longer waiting on anybody, and the list it sits in is the one the operator opens to
+    see what is. Leaving it there for a whole refresh reads as a press that did nothing —
+    which is the failure the answer was pressed to end. In demo there is no scheduler at
+    all, so this is the only thing that takes an answered question off that list, and
+    without it the demo would teach the wrong thing about the loop.
+
+    NOTHING IS MUTATED IN PLACE, for the reason snapshot() gives: a reader may be holding
+    the old panel and serialising it outside the lock."""
+    rows = answers.parse(str((comment or {}).get("text") or ""))
+    if not rows:
+        return panel
+    beads_list = (panel or {}).get("beads")
+    if not isinstance(beads_list, list):
+        return panel
+    fresh, hit = [], False
+    for entry in beads_list:
+        if entry.get("rig") != rig or entry.get("id") != ident:
+            fresh.append(entry)
+            continue
+        hit = True
+        said = [{"question": a["question"], "chosen": a["chosen"], "choice": a["choice"],
+                 "text": a["text"][:ANSWER_TEXT_MAX],
+                 "clipped": len(a["text"]) > ANSWER_TEXT_MAX,
+                 "by": str((comment or {}).get("author") or ""),
+                 "at": str((comment or {}).get("created_at") or "")} for a in rows]
+        fresh.append({**entry, "answers": [*said, *(entry.get("answers") or [])]})
+    if not hit:
+        # The bead is not in this panel — it carries no question the scan found, or the
+        # read has not run since it grew one. Either way there is nothing cached to be
+        # stale about, and the read this write marks due will carry it.
+        return panel
+    return {**panel, "beads": fresh}
+
+
 def state(panel, status, town):
     """The "questions" read, as (data, error) — the shape a `READS` source returns.
 

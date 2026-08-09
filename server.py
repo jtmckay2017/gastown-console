@@ -459,7 +459,15 @@ def answer_plan(body, client):
     landed = _land_comment(payload, code)
     # An answered question is no longer waiting on anybody, and the cross-plan list is the
     # whole point of noticing that quickly — a decision cleared on the phone that is still
-    # listed as outstanding a minute later reads as a press that did nothing.
+    # listed as outstanding a minute later reads as a press that did nothing. So the
+    # cached list is patched now and the real read follows, exactly as `backlog` is after
+    # a bead write.
+    with _guard:
+        asked = _cache["questions"]["data"]
+    patched = questions.apply_answer(asked, payload["rig"], payload["id"], payload["comment"])
+    with _guard:
+        if _cache["questions"]["data"] is asked:
+            _cache["questions"]["data"] = patched
     mark_due("questions")
     return landed
 

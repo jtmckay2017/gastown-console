@@ -242,7 +242,12 @@ def prose(backlog_block):
             # rich form, which is a ```question fence carrying options and the agent's
             # recommendation, and the two ways a recommendation can name what it points
             # at. One of these is answered in the history fixture and one is not, so both
-            # halves of the loop are visible with no town attached.
+            # halves of the loop are visible with no town attached. The third is the
+            # SECURITY case, and it is here for ba-34's and ma-12's reason: a question and
+            # its options are written by an AGENT and land on controls in a page that can
+            # dispatch work, so a `<script>` in a question and a `javascript:` link in an
+            # option label both have to arrive as visible characters. Open this plan in
+            # --demo after touching the renderer.
             "wp-120": {
                 "desc": "A session cookie survives a privilege change, so a token "
                         "minted before an account was granted admin still carries the "
@@ -271,6 +276,15 @@ that changed?
 - Only the session that made the change
 recommend: All of them — a demotion that leaves the user's other tab holding
 admin claims is the leak this whole bead is about.
+```
+
+```question
+The audit line for a rotation quotes the old cookie's claims verbatim. Do we
+log <script>alert(1)</script> as it arrived, or strip it first?
+- Log it verbatim — the audit trail is evidence and evidence is not edited
+- Strip anything below U+0020 and leave the rest, as [click](javascript:alert(1))
+recommend: 1 — the console renders it as text and never as markup, which is
+where the escaping belongs.
 ```""",
                 "acceptance": "A privilege change issues a new session id; the old id "
                               "is rejected immediately; a test covers demotion as well "

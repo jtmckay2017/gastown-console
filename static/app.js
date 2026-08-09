@@ -5534,17 +5534,20 @@ function rvInStore(note) {
 
 /* ---- finding the passage again ---- */
 
-/** Every text node under `root`, in document order, minus the two places a quote may
-    never be taken from or marked in: a diagram's shadow box (its text is a drawing, and
-    its source is a block of its own) and the review's own note cards (a note quoting a
-    note is a loop). */
+/** Every text node under `root`, in document order, minus the places a quote may never be
+    taken from or marked in: a diagram's shadow box (its text is a drawing, and its source
+    is a block of its own), the review's own note cards (a note quoting a note is a loop),
+    and a recorded answer under a question (gc-cgp) — which is somebody's decision written
+    into the bead's comments, not a passage of the plan, and is quoted by answering the
+    question rather than by marking it up. The QUESTION itself stays quotable: "this
+    question is the wrong question" is a review note somebody will want to write. */
 function rvTextNodes(root, out = []) {
   for (const n of root.childNodes) {
     if (n.nodeType === 3) {
       if (n.nodeValue) out.push(n);
     } else if (n.nodeType === 1
       && !n.classList.contains("rv-note") && !n.classList.contains("rv-bar")
-      && !n.classList.contains("pl-mmd-box")) {
+      && !n.classList.contains("q-said") && !n.classList.contains("pl-mmd-box")) {
       rvTextNodes(n, out);
     }
   }
@@ -6083,8 +6086,12 @@ function qRecOf(raw, options) {
       return flat === want || flat.startsWith(want) || want.startsWith(flat);
     });
   }
-  if (i < 0 || i >= options.length) return { i: -1, why: text };
-  return { i, why };
+  // `raw` is what the agent actually wrote, kept whole because that is what goes into the
+  // record (answers.py) and into the mail. A recommendation reduced to its reasoning
+  // would record "the export path already works" with no trace of what it was arguing
+  // for, which is exactly the context the record exists to carry.
+  if (i < 0 || i >= options.length) return { i: -1, why: text, raw: text };
+  return { i, why, raw: text };
 }
 
 /** One list item under an OPEN QUESTIONS heading -> a question. A nested list inside the
@@ -6160,7 +6167,10 @@ function qBlocks(blocks, field) {
   });
   const rooted = deep(blocks);
   if (rooted.some((b, i) => b !== blocks[i])) out = rooted;
-  const src = out || blocks;
+  // A COPY, and the copy is load-bearing: put() splices into `out`, which by this point
+  // may be the very array the loop below is walking. Iterating what is being edited would
+  // read a block twice or skip one the moment a question replaced a list of them.
+  const src = (out || blocks).slice();
 
   // Then the section. Everything from an OPEN QUESTIONS heading to the next heading of
   // any level: a question is under a heading, and the heading after it starts something
@@ -6228,7 +6238,13 @@ function qFrom(text, field) {
     plan's answers but trimmed. Merging them means an answer shows up under its question
     whichever one landed first — which on a phone, a beat after pressing Send, is the one
     that matters. */
+let Q_SAID = null;
+
 function qRecorded() {
+  // Held for the life of one paint. Every question on the page asks this the same
+  // question, and rebuilding it per card would walk the whole decision record once per
+  // question on a document that repaints every eight seconds.
+  if (Q_SAID) return Q_SAID;
   const out = new Map();
   const add = (a, by, at) => {
     const k = qFlat(a.question);
@@ -6249,6 +6265,7 @@ function qRecorded() {
     (e) => state.plan && e.rig === state.plan.rig && e.id === state.plan.id);
   for (const a of ((b && b.answers) || [])) add(a, a.by, a.at);
   for (const rows of out.values()) rows.sort((x, y) => String(y.at).localeCompare(String(x.at)));
+  Q_SAID = out;
   return out;
 }
 
@@ -6271,7 +6288,7 @@ function qFor(b) {
   const had = qState().hold[key];
   if (had) return had;
   const made = { key, field: b.field || "", label: planLabel(b.field || ""), ask: b.ask,
-    options: b.options.slice(), rec: b.rec ? b.rec.why || "" : "", choice: -1, text: "" };
+    options: b.options.slice(), rec: (b.rec && b.rec.raw) || "", choice: -1, text: "" };
   qState().hold[key] = made;
   return made;
 }
@@ -6294,7 +6311,7 @@ const Q_LETTERS = "ABCDEFGHIJKL";
    used within one render and a counter that grew forever would be a leak in a page that
    repaints every eight seconds. */
 let Q_SEQ = 0;
-const qResetIds = () => { Q_SEQ = 0; };
+const qResetIds = () => { Q_SEQ = 0; Q_SAID = null; };
 
 /** One recorded answer, as it reads under the question afterwards. */
 function qSaidNode(a, stale) {
@@ -6430,7 +6447,10 @@ function qClick(act, key, i) {
   if (act === "drop") {
     delete qState().hold[key];
     qSays("Answer cleared. Nothing was sent and nothing was written to the bead.", false);
-    return;
+    // The button that was pressed is gone with the answer it cleared. Focus goes to the
+    // question it belonged to rather than to <body>, which would drop a keyboard reader
+    // to the top of the whole plan.
+    return void restore($(`#plans-doc .q-card[data-q="${cssq(key)}"] .q-text`));
   }
   if (act !== "pick") return;
   const b = qBlockFor(key);
@@ -6685,6 +6705,11 @@ const DEC_KINDS = {
   // (gc-ljj), so "reads as" would be the wrong word — it IS one, and it is drawn from
   // the notes rather than from the body, which is where they were carried instead.
   review: { label: "Review", cls: "warn", reads: "" },
+  // Nor is this one (gc-cgp): answers.py's parser got answers out of it. It is the kind
+  // with the strongest claim to being in this list at all — an answer to a question the
+  // plan asked IS the decision the plan was waiting for, which is why it is recorded as a
+  // comment rather than anywhere else.
+  answer: { label: "Answered", cls: "ok", reads: "" },
   note: { label: "Note", cls: "", reads: "" },
 };
 const decKind = (k) => DEC_KINDS[k] || { label: k, cls: "" };
@@ -6880,6 +6905,24 @@ function decisionRow(d) {
           ${n.quote ? `<blockquote class="rv-quote" tabindex="0" role="group"
             aria-label="The passage this note is about">${esc(n.quote)}</blockquote>` : ""}
           <p class="rv-text">${esc(n.text)}</p>
+        </div>`).join("")}</div>` : ""}
+      ${(d.answers || []).length ? `<div class="hist-review">${d.answers.map((a, i) => `
+        <div class="hist-rvnote">
+          <p class="hist-rvwhere"><span class="badge">${esc(i + 1)}</span>
+            ${esc(a.label || "The plan")}</p>
+          <blockquote class="rv-quote" tabindex="0" role="group"
+            aria-label="The question this answers">${esc(a.question)}</blockquote>
+          ${a.options.length ? `<ul class="hist-qopts">${a.options.map((o, n) => `
+            <li class="${n === a.choice ? "is-on" : ""}"><span class="hist-qmark"
+              aria-hidden="true">${n === a.choice ? "✓" : "·"}</span>
+              <span>${esc(o)}</span>${n === a.choice
+    ? '<span class="sr-only"> — chosen</span>' : ""}</li>`).join("")}</ul>`
+    : ""}
+          ${a.recommended ? `<p class="hist-qrec muted">The agent recommended:
+            ${esc(a.recommended)}</p>` : ""}
+          ${a.choice < 0 && a.options.length ? `<p class="hist-qrec muted">None of the
+            options was taken — the answer below is what was decided instead.</p>` : ""}
+          ${a.text ? `<p class="rv-text">${esc(a.text)}</p>` : ""}
         </div>`).join("")}</div>` : ""}
       ${prose("What it says", d.text)}
       ${d.folded ? `<p class="hdiff-note muted">The text of this one is further back than
