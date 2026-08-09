@@ -189,17 +189,28 @@ def _patched(block, patch, prose_fields):
     counts = {k: dict(block.get(k) or {}) for k in ("status", "type")}
     if at is None:
         beads_.append(merged)
-        _shift(counts["status"], merged.get("status"), 1)
-        _shift(counts["type"], merged.get("issue_type"), 1)
     else:
         beads_[at] = merged
-        if was.get("issue_type") != merged.get("issue_type"):
-            _shift(counts["type"], was.get("issue_type"), -1)
-            _shift(counts["type"], merged.get("issue_type"), 1)
+    # Both distributions move the same way for the same reason, and both had to start
+    # doing so when the console learned to CLOSE a bead (gc-43d): until then no write
+    # here could change a status, so the status bars could not go stale between the
+    # patch and the read that replaces it. In demo there is no read that replaces it,
+    # which is exactly where a counter that lies stays lying.
+    for name, field in (("status", "status"), ("type", "issue_type")):
+        if was.get(field) != merged.get(field):
+            if at is not None:
+                _shift(counts[name], was.get(field), -1)
+            _shift(counts[name], merged.get(field), 1)
     grew = 1 if at is None else 0
+    # -1, 0 or +1: whether this write shut a bead, reopened one, or neither. The two
+    # totals beside the distributions are read off it rather than recounted, because a
+    # recount over a capped list would report the cap rather than the backlog.
+    shut = ((str(merged.get("status") or "") == "closed")
+            - (str(was.get("status") or "") == "closed"))
     return {**block, "beads": beads_, "graphs": graph.build(beads_), **counts,
             "total": block.get("total", 0) + grew, "work": block.get("work", 0) + grew,
-            "open_total": block.get("open_total", 0) + grew}
+            "open_total": block.get("open_total", 0) + grew - shut,
+            "closed_total": block.get("closed_total", 0) + shut}
 
 
 def _shift(counter, key, by):

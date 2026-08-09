@@ -416,6 +416,12 @@ def _field_diff(name, was, now):
 # these are the one kind of comment on a bead whose author is this program.
 APPROVAL = "APPROVED FOR DISPATCH"
 APPROVAL_FAILED = "DISPATCH FAILED AFTER APPROVAL"
+# ...and from close.py, the third kind this program writes: the reason a plan stopped
+# (gc-43d). It is the loudest decision in a plan's life — everything else in this list
+# argues about what a plan should say, and this one ends it — so it gets its own label
+# rather than landing under "note", which is where an unrecognised comment goes.
+CLOSURE = "CLOSED THIS PLAN"
+CLOSURE_FAILED = "CLOSE FAILED AFTER IT WAS RECORDED"
 # ...and the other kind, from review.py: a human's markup of the plan, quoted passage by
 # quoted passage (gc-ljj). IMPORTED rather than restated, unlike the two above it: this
 # module does not merely recognise a review, it parses one back into the notes the Plans
@@ -484,6 +490,10 @@ def _classify(text, notes, said):
         return "approval", APPROVAL
     if head.startswith(APPROVAL_FAILED):
         return "approval-failed", APPROVAL_FAILED
+    if head.startswith(CLOSURE):
+        return "closure", CLOSURE
+    if head.startswith(CLOSURE_FAILED):
+        return "closure-failed", CLOSURE_FAILED
     for kind, pattern in SIGNALS:
         # A decision can be stated anywhere in a comment — "REJECTED: freezing all three
         # at once" three paragraphs down is still the decision. A retraction may only be
@@ -671,11 +681,13 @@ def apply_comment(panel, rig, ident, comment):
     already answered, `mark_due("history")` follows, and the authoritative read overwrites
     all of this a beat later.
 
-    Named for the comment and not for the writer of it (gc-cgp): a review and a pass of
-    answers are two records, and this end of it is the same operation for both — parse the
-    one comment `bd` just took, put it at the top of the list. A second copy of this
-    keyed on which module called would be two places to get the newest-first ordering
-    wrong.
+    Named for the comment and not for the writer of it (gc-cgp): a review, a pass of
+    answers and a closure (gc-43d) are three records, and this end of it is the same
+    operation for all three — parse the one comment `bd` just took, put it at the top of
+    the list. It knows about none of them: it runs whatever it is handed through the same
+    _decisions() the read uses, so a record the classifier has never seen lands in the
+    list as a plain note rather than not landing at all. A second copy of this keyed on
+    which module called would be three places to get the newest-first ordering wrong.
 
     It exists for two reasons rather than one. Live, the `history` read is on a thirty
     second cadence and a note that took half a minute to appear under the passage it was

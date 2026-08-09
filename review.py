@@ -48,7 +48,7 @@ re-anchors a note whose quoted text has gone; the quote travels with the note pr
 so the reader can be shown what it was about and told it is stale.
 
 DEMO records nothing and calls nothing: the same validation, the same payload, with the
-`bd` call skipped and history.apply_review() patching the cached panel instead — which
+`bd` call skipped and history.apply_comment() patching the cached panel instead — which
 is what the live path uses anyway so a note is on the page before the next read lands.
 """
 

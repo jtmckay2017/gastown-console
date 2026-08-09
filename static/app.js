@@ -121,16 +121,18 @@ const state = {
   // The Plans tab. Its own filters again, and its own selection — the Board's pane
   // and this view read one bead each and they are not the same bead: opening a card to
   // check what is blocking it must not move what somebody is reading a plan in.
-  // `plansStatus` starts at `active` rather than at `all` on purpose: most plans a town
+  // `plansStatus` starts at `reading` rather than at `all` on purpose: most plans a town
   // has ever written are finished, so `all` is a history book with this week's two live
-  // plans buried in it (gc-6z8).
+  // plans buried in it (gc-6z8). It is `reading` rather than `active` because a plan can
+  // be closed and still be the document somebody needs — which is the failure gc-43d was
+  // filed for, and which cost the operator a morning. See PLAN_READING.
   // `planLanded` is when the backlog read behind the open plan last landed, which is
   // how this tab notices an agent has revised the plan under the reader; `planChange`
   // is what it says about that. See renderPlans().
   // `planRaw` is the source toggle, and it is a property of the READER rather than of
   // the plan: somebody checking the renderer against the text is checking more than one
   // bead, so it survives picking a different plan and is only ever changed by a press.
-  plansq: "", plansRig: "all", plansStatus: "active",
+  plansq: "", plansRig: "all", plansStatus: "reading",
   plan: null, planData: null, planLanded: null, planChange: null,
   planNote: "", planBad: false, planAt: "", planRaw: false,
   // The review in hand on the open plan (gc-ljj): `notes` are marked passages with a
@@ -2576,9 +2578,23 @@ const FORM_PROSE = [
 /* bd's own vocabulary, not ours — same rule the board's columns follow. */
 const FORM_TYPES = ["task", "bug", "feature", "epic", "chore", "decision"];
 const FORM_LABEL = { title: "Title", priority: "Priority", type: "Type", parent: "Parent",
+  // Not fields the editor writes — the two a dispatch and a closure PIN. They are in
+  // here because a clash is drawn by field label and an unlabelled clash would say
+  // "assignee changed" in the one place a reader most needs the plain word.
+  status: "Status", assignee: "Assignee",
   ...Object.fromEntries(FORM_PROSE.map(([k, label]) => [k, label])) };
 const POSTS = { new: "/api/bead-new", edit: "/api/bead-edit", link: "/api/bead-link",
-  dispatch: "/api/dispatch" };
+  dispatch: "/api/dispatch", close: "/api/bead-close" };
+/* The four kinds of closure, in close.py's order — most informative first rather than
+   most common first, because the one that costs nothing to get wrong is last. The
+   sentences are the same sentences, restated here rather than fetched: a picker whose
+   options arrive over the network is a picker that can be empty. */
+const FORM_STANDINGS = [
+  ["superseded", "Superseded — another plan carries this now"],
+  ["delivered", "Delivered — the work shipped, this is history"],
+  ["reading", "Still worth reading — the document is the deliverable, or a decision is waiting"],
+  ["abandoned", "Abandoned — not needed, and not coming back"],
+];
 
 /* Whether this console can approve a plan and put an agent on it — decided by the
    server, off the address it is bound to, and stamped into the page it served (see
@@ -2622,7 +2638,7 @@ const HOSTS = {
     rig: () => (state.boardRig !== "all" ? state.boardRig : ""),
     land: (sel, data) => { state.sel = sel; state.selData = data; },
     say: (msg, bad, at) => { state.paneNote = msg; state.paneBad = bad; state.paneAt = at || ""; },
-    acts: { edit: "Edit", link: "Link", mail: "Send to an agent" },
+    acts: { edit: "Edit", link: "Link", mail: "Send to an agent", close: "Close" },
   },
   plans: {
     el: "#plans-form",
@@ -2640,7 +2656,8 @@ const HOSTS = {
       state.planLanded = backlogLanded();
     },
     say: (msg, bad, at) => { state.planNote = msg; state.planBad = bad; state.planAt = at || ""; },
-    acts: { edit: "Edit this plan", link: "Link", mail: "Send feedback to an agent" },
+    acts: { edit: "Edit this plan", link: "Link", mail: "Send feedback to an agent",
+      close: "Close this plan" },
   },
 };
 const hostOf = (name) => HOSTS[name] || HOSTS.board;
@@ -2668,6 +2685,14 @@ function beadActs(hostName) {
   return `<div class="pane-acts">
     ${BEAD_ACTS.map((kind) => `<button type="button" class="btn small"
       data-form="${esc(kind)}">${esc(words[kind])}</button>`).join("")}
+    <!-- Not one of the three above, because it does not describe a bead — it ends one
+         (gc-43d). It sits between them and the approval for the same reason the approval
+         sits apart: those three change what a plan says, and these two decide what
+         happens to it. It is a form and not a button because a closure without a reason
+         is a row in a list nobody can read in three months, and because the reason gets
+         a confirming pass before it commits. -->
+    <button type="button" class="btn small end" data-form="close">${
+  esc(words.close)}</button>
     <!-- Last, and only on a console bound to this machine — see CAN_DISPATCH. It is the
          one control here that starts something, so it sits apart from the three that
          describe things, and it opens a form rather than firing: the plan has to be read
@@ -2769,6 +2794,12 @@ function openForm(kind, hostName = "board") {
     fields = { kind: "parent", target: "", parent: b.parent || "" };
   } else if (kind === "dispatch") {
     fields = { target: (dispatchTargets(b.rig)[0] || [""])[0] };
+  } else if (kind === "close") {
+    // The kind starts EMPTY rather than at a default, and the form will not close a
+    // plan until the reading pass has filled it in or the operator has. A pre-picked
+    // kind is a filing nobody made, and the whole of gc-43d is that an unconsidered
+    // closure is what put a live document out of sight.
+    fields = { reason: "", kind: "", successor: "" };
   } else {
     // The review rides out on the send that already exists rather than growing a second
     // one (gc-ljj). The message is PREFILLED and still editable — the operator can add a
@@ -2798,9 +2829,17 @@ function openForm(kind, hostName = "board") {
     // is a thing the operator has to know they are doing.
     clipped: new Set(kind === "edit" || kind === "dispatch" ? prose.clipped || [] : []),
     // What this approval is pinned to: every field as the console drew it, sent with the
-    // dispatch and refused by the server if any of it moved. Only a dispatch has one —
-    // an edit pins the fields it writes and nothing else (see `base` and touched()).
-    pin: kind === "dispatch" ? pinnedOf(b, prose) : null,
+    // dispatch and refused by the server if any of it moved. A closure pins TWO of the
+    // same fields and no more — closing is not a statement about what the design says,
+    // and pinning seven of them on a bead agents rewrite continuously would reject
+    // closures over a paragraph nobody was arguing about (see close.py).
+    pin: kind === "dispatch" ? pinnedOf(b, prose)
+      : kind === "close" ? { status: String(b.status || "").toLowerCase(),
+        assignee: b.assignee || "" } : null,
+    // What the console made of the typed reason, filled in by the reading pass and
+    // never guessed at here — see closeSubmit(). Null means nobody has read it yet,
+    // which is also what makes the primary button say "Read my reason".
+    read: null,
     // The review this send is carrying, taken as it stood when the form opened. Nothing
     // can move it while the form is up — reviewClick refuses every press — so this is a
     // copy for clarity rather than for safety, and `recorded` is what stops a second
@@ -2871,9 +2910,11 @@ function paintForm(fresh = false) {
 function formHtml(m) {
   const f = state.form;
   const head = paneHead(f.kind === "new" ? "Drafting" : f.kind === "mail" ? "Sending"
-    : f.kind === "link" ? "Linking" : f.kind === "dispatch" ? "Approving" : "Editing");
+    : f.kind === "link" ? "Linking" : f.kind === "dispatch" ? "Approving"
+      : f.kind === "close" ? "Closing" : "Editing");
   const body = f.kind === "mail" ? mailForm(m, f) : f.kind === "link" ? linkForm(m, f)
-    : f.kind === "dispatch" ? dispatchForm(m, f) : beadForm(m, f);
+    : f.kind === "dispatch" ? dispatchForm(m, f)
+      : f.kind === "close" ? closingForm(m, f) : beadForm(m, f);
   return head + `<div class="pane-body form-body">${body}</div>`;
 }
 
@@ -3159,11 +3200,19 @@ function dispatchForm(m, f) {
     the shape of. */
 function refuseHtml(f) {
   if (!f.reasons.length) return "";
+  // Two forms use this box and the cost of pressing through it is not the same one, so
+  // the last line is the form's own. It is a sentence and not a label: "press again" on
+  // its own is a dialog, and what a second press BUYS is the thing being confirmed.
+  const cost = f.kind === "close"
+    ? `Closing is not a delete — ${esc(f.id)} keeps its plan, its history and its
+       decisions, and this reason goes on the record with it. Press again if that is
+       what you mean.`
+    : `Every sling spawns a fresh polecat rather than reusing an idle one, so doing it
+       again is another agent and another worktree. Press again if that is what you mean.`;
   return `<div class="form-clash">
     <h4>This needs saying twice</h4>
     <ul class="refuse-list">${f.reasons.map((r) => `<li>${esc(r.text)}</li>`).join("")}</ul>
-    <p>Every sling spawns a fresh polecat rather than reusing an idle one, so doing it
-      again is another agent and another worktree. Press again if that is what you mean.</p>
+    <p>${cost}</p>
   </div>`;
 }
 
@@ -3190,6 +3239,125 @@ function dispatchClash(f) {
       <button type="button" class="btn" data-dispatch-reload="1">Read it again</button>
     </div>
   </div>`;
+}
+
+/* ---- closing a plan (gc-43d) ----
+   "how do i close a plan in the console? like one we dont need. it should analyze my
+   close reason and confirm and add as a revision history" — and, minutes later, having
+   lost a closed plan he needed: "where is the plan for zombie hit feel from last night?
+   i dont see it at a glance in the plans. and thats a problem".
+
+   Those are one feature. A close button wired straight to `bd close` would have shipped
+   the second complaint as the price of the first, because closing a plan on this tab
+   used to mean taking the document off it.
+
+   SO THE FORM ASKS WHAT THE CLOSURE IS, NOT JUST THAT IT HAPPENED. Four kinds; the two
+   that keep a plan visible and the two that file it away; one field on the bead
+   (close_reason, kind on the first line) and no new status. The kind is never
+   pre-selected — this form will not close a plan on a default nobody chose.
+
+   AND IT IS TWO PRESSES, WHICH IS THE "CONFIRM" HALF. The first sends the reason to be
+   read and writes nothing at all; the answer comes back as a sentence in the second
+   person — "You mean ba-40 carries this now" — with the kind it inferred already picked
+   in the box beside it. The second press closes it. What reads the reason is a word
+   matcher and not an agent (there is no model in this console and constraint 1 says
+   there will not be one), so the page says "the console read this as" and shows the word
+   it read, exactly the way the decisions view labels a comment. Correcting it is one
+   select away, and the correction is what gets filed. */
+
+/** The console's reading of the typed reason, and the two controls that confirm or
+    correct it. Only drawn once the reading pass has answered — before that the form is a
+    reason box and a button, which is the whole of what there is to do. */
+function closeRead(f) {
+  const r = f.read;
+  const supersede = f.fields.kind === "superseded";
+  return `<div class="close-read">
+    <h4 class="close-read-head">The console read that as</h4>
+    <p class="close-read-q">${esc(r.question)}</p>
+    <p class="form-hint">This is a word match, not an agent reading your sentence${
+  r.signal ? ` — it went on “${esc(r.signal)}”` : ""}. It is a guess, and the box below
+      is what actually gets filed. ${r.thin ? "It could not make anything of what you "
+    + "wrote, which is usually a sign the reason will not mean much later either."
+    : "Change it if it is wrong."}</p>
+    ${formField("kind", "File this closure as",
+    "This is what the Plans tab does with the document afterwards. The first two keep it "
+    + "in the reading list; the last two file it away and keep the reason.",
+    { options: [["", "— pick one —"], ...FORM_STANDINGS], value: f.fields.kind })}
+    ${supersede ? formField("successor", "Superseded by",
+    "One of this rig's beads. This plan will point at it, and it will point back.",
+    { value: f.fields.successor, list: "form-beads", placeholder: "a bead id" }) : ""}
+    <div class="form-actions">
+      <button type="button" class="btn small" data-close-again="1">Read my reason again</button>
+    </div>
+  </div>`;
+}
+
+/** Closing one plan, with the reason it is being closed for. */
+function closingForm(m, f) {
+  const b = m.byId.get(f.id) || {};
+  const inRig = m.items.filter((x) => x.rig === f.rig && x.id !== f.id && !isClosed(x));
+  return `
+    <h3 class="pane-title">Close this plan</h3>
+    <div class="pane-id"><span class="mono">${esc(f.id)}</span> ${esc(b.title || "")}</div>
+    <p class="form-hint">Closing says the work is finished. It does not say the document
+      is — a diagnosis whose whole deliverable was the analysis stays in the reading list,
+      and this form is where you say which of those this is. Nothing is deleted: the plan,
+      its history and its decisions stay exactly where they are, and the reason below is
+      recorded as a decision on the bead as well as on the closure itself.</p>
+    ${formField("reason", "Why it is closing",
+    "What superseded it, or what was learned. “Not needed” tells nobody anything in "
+    + "three months — this is the sentence somebody reads then.",
+    { rows: 5, value: f.fields.reason })}
+    ${f.read ? closeRead(f) : `<p class="form-hint">Press below and the console reads it
+      back to you before anything is written.</p>`}
+    ${beadList(inRig)}
+    ${refuseHtml(f)}
+    ${closeClash(f)}
+    ${formFoot(f, !f.read ? "Read my reason"
+    : f.reasons.length ? "Close it anyway" : "Close this plan")}`;
+}
+
+/** A closure refused because the bead moved. Like dispatchClash() and not like the
+    editor's: there is nothing of the operator's to keep, because a closure is a
+    statement about a bead that is no longer the bead it was made about. The one way on
+    is to take what the store says now — which the refusal carried with it, so it is a
+    press rather than a wait for the next read. */
+function closeClash(f) {
+  if (!f.conflicts.length) return "";
+  return `<div class="form-clash">
+    <h4>This bead moved while you were writing</h4>
+    <p>Nothing was recorded and nothing was closed. ${
+  f.conflicts.some((c) => c.field === "status" && c.now === "closed")
+    ? "Somebody else has already closed it, and this console does not rewrite a "
+      + "reason that is already on a bead."
+    : "A closure is a statement about the bead as it stood — take what it says now, "
+      + "then close that."}</p>
+    ${f.conflicts.map((c) => `
+      <div class="clash">
+        <div class="clash-head"><span class="clash-field">${
+  esc(FORM_LABEL[c.field] || c.field)}</span></div>
+        <div class="clash-text">${esc(c.now || "(empty)")}</div>
+      </div>`).join("")}
+    <div class="form-actions">
+      <button type="button" class="btn" data-close-repin="1">Take what it says now</button>
+    </div>
+  </div>`;
+}
+
+/** The refused closure, re-based on what the store actually holds. The refusal carried
+    every pinned field as `bd` had it, which is fresher than the panel behind this form,
+    so nothing has to be fetched — and nothing is closed here either: the operator still
+    has to press. Deliberately does NOT clear the reason they wrote; the bead moving is
+    not a reason to make somebody type their sentence again. */
+function repinClose() {
+  const f = state.form;
+  if (!f || f.kind !== "close" || !f.now) return;
+  f.pin = { ...f.now };
+  f.conflicts = [];
+  f.err = "";
+  f.msg = "Re-based on what the bead says now. Read it, then close it.";
+  paintForm();
+  $("#form-note")?.focus();
 }
 
 /** The id picker behind both `parent` and `target`. A datalist rather than a select: a
@@ -3230,7 +3398,8 @@ function formFoot(f, label) {
     <div class="form-actions">
       <button type="button" class="btn" data-form-cancel="1">Cancel</button>
       <button type="button" class="btn primary" data-form-save="1"${f.busy ? " disabled" : ""}>${
-  esc(f.busy ? (f.kind === "dispatch" ? "Dispatching…" : "Saving…") : label)}</button>
+  esc(f.busy ? (f.kind === "dispatch" ? "Dispatching…"
+    : f.kind === "close" ? (f.read ? "Closing…" : "Reading…") : "Saving…") : label)}</button>
     </div>
   </div>`;
 }
@@ -3248,6 +3417,7 @@ async function submitForm() {
   const f = state.form;
   if (!f || f.busy) return;
   if (f.kind === "mail") return void sendFromPane(f);
+  if (f.kind === "close") return void closeSubmit(f);
 
   let body;
   if (f.kind === "new") {
@@ -3291,7 +3461,7 @@ async function postWrite(path, body, f) {
   // pressing again — and pressing again is a second agent.
   f.msg = f.kind === "dispatch"
     ? "Dispatching… spawning an agent takes a moment. Do not press again."
-    : "Saving…";
+    : f.kind === "close" ? "Closing…" : "Saving…";
   paintForm();
   let j = null;
   try {
@@ -3328,6 +3498,79 @@ async function postWrite(path, body, f) {
   h.repaint();
   load(true);
   setTimeout(() => load(false), 2500);
+}
+
+/** Both presses of a closure, because they are one act and the difference between them
+    is one word on the wire (gc-43d).
+
+    THE FIRST PRESS WRITES NOTHING — not a comment, not a status, not a cache patch —
+    and the server's read phase is explicit about that so a reader of either end can see
+    it. That is what makes the confirming pass free to be refused: an operator who reads
+    "you mean this was abandoned", decides they meant something else, and closes the tab
+    leaves the bead exactly as they found it.
+
+    THE SECOND PRESS IS AN ORDINARY WRITE and goes through postWrite() like every other
+    one, because everything after "it landed" is the same everywhere — the store's answer
+    becomes the surface's truth, the form closes, the note carries the store's own clock,
+    and a fresh backlog is asked for. */
+async function closeSubmit(f) {
+  const reason = f.fields.reason.trim();
+  if (!reason) {
+    return void formFails("A closure needs a reason — that sentence is the whole point "
+      + "of the record.");
+  }
+  if (!f.read) return void readCloseReason(f, reason);
+  if (!f.fields.kind) {
+    return void formFails("Say what kind of closure this is. The console guessed, and a "
+      + "guess is not a filing — pick one, even if it is the one it guessed.");
+  }
+  if (f.fields.kind === "superseded" && !f.fields.successor.trim()) {
+    return void formFails("A superseded plan names the plan that took it over — that id "
+      + "is what makes this one findable again. Name it, or file this differently.");
+  }
+  await postWrite(POSTS.close, { rig: f.rig, id: f.id, phase: "close", reason,
+    kind: f.fields.kind,
+    successor: f.fields.kind === "superseded" ? f.fields.successor.trim() : "",
+    base: f.pin,
+    // The keys of the objections that are on screen right now, exactly as a dispatch
+    // does it: confirming is confirming THESE, so one that appeared between the reading
+    // pass and the press stops the press.
+    confirm: f.reasons.map((r) => r.key) }, f);
+}
+
+/** The reading pass. Its answer seeds the kind box and nothing else — the operator's own
+    corrections survive it, which is why the fields are only filled in where they are
+    still empty. */
+async function readCloseReason(f, reason) {
+  f.busy = true;
+  f.err = "";
+  f.msg = "Reading it back…";
+  paintForm();
+  let j = null;
+  try {
+    const r = await fetch(POSTS.close, { method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rig: f.rig, id: f.id, phase: "read", reason }) });
+    j = await r.json();
+  } catch (e) {
+    f.busy = false;
+    return void formFails(`The console could not reach the server — ${e.message}. `
+      + "Nothing was closed and your reason is still here.");
+  }
+  f.busy = false;
+  if (!j || !j.ok) {
+    f.reasons = (j && j.reasons) || [];
+    return void formFails((j && j.error) || "The console could not read that back.");
+  }
+  f.read = j.read;
+  f.reasons = j.reasons || [];
+  if (!f.fields.kind) f.fields.kind = j.read.kind;
+  if (!f.fields.successor) f.fields.successor = j.read.successor || "";
+  f.msg = "Nothing has been written yet. Check the kind below, then press again.";
+  paintForm();
+  // The reading is the answer to the press, so it is what gets focus and what a screen
+  // reader is left on — not the button that produced it.
+  $("#form-note")?.focus();
 }
 
 /** One conflicted field, decided. Either way the baseline moves to what the store has,
@@ -3386,6 +3629,23 @@ function rereadForApproval() {
   }
   paintForm();
   $("#form-note")?.focus();
+}
+
+/** Put the reading pass back to the start, after the reason has been rewritten. The
+    kind and the successor are cleared with it: they were seeded from a reading of a
+    sentence that no longer exists, and carrying them forward would let a correction to
+    the words leave the filing behind. */
+function closeReadAgain() {
+  const f = state.form;
+  if (!f || f.kind !== "close") return;
+  f.read = null;
+  f.fields.kind = "";
+  f.fields.successor = "";
+  f.reasons = [];
+  f.err = "";
+  f.msg = "";
+  paintForm();
+  $(`${formHost().el} [data-edit="reason"]`)?.focus();
 }
 
 function formFails(reason) {
@@ -3512,6 +3772,15 @@ function formTyping(ev) {
     state.form.parent = "";
     return void paintForm();
   }
+  // The kind of closure decides whether there is a successor to name, so this one
+  // redraws — the same shape as `rig` above. Focus is put back on the control that was
+  // just used, because a select the operator is arrowing through must not vanish from
+  // under them; `restore` rather than a bare focus() so the page does not move (gc-tf5).
+  if (name === "kind" && state.form.kind === "close") {
+    state.form.fields.kind = el.value;
+    paintForm();
+    return void restore($(`${formHost().el} [data-edit="kind"]`));
+  }
   if (name === "parent" && state.form.kind === "new") state.form.parent = el.value;
   else state.form.fields[name] = el.value;
 }
@@ -3532,7 +3801,8 @@ $("#board-q").oninput = (e) => { state.boardq = e.target.value.toLowerCase(); re
 // operator should not have to open a tab to find out which one they are looking at.
 if (CAN_DISPATCH) {
   $("#write-note").textContent = "read-only except mail, the bead editor, plan reviews, "
-    + "approve-and-dispatch and Run the latest (those two, this machine only) — no delete";
+    + "closing a plan, approve-and-dispatch and Run the latest (those two, this machine "
+    + "only) — no delete";
 }
 
 // One delegated listener over the whole tab: the board and the pane are both replaced
@@ -3546,6 +3816,8 @@ $("#view-board").addEventListener("click", (ev) => {
   if (ev.target.closest("[data-form-cancel]")) return void closeForm();
   if (ev.target.closest("[data-form-save]")) return void submitForm();
   if (ev.target.closest("[data-dispatch-reload]")) return void rereadForApproval();
+  if (ev.target.closest("[data-close-again]")) return void closeReadAgain();
+  if (ev.target.closest("[data-close-repin]")) return void repinClose();
   const clash = ev.target.closest("[data-clash]");
   if (clash) return void resolveClash(clash.dataset.clash, Number(clash.dataset.clashI));
   const card = ev.target.closest("[data-card]");
@@ -4792,17 +5064,108 @@ function mermaidFigure(b) {
 const PLAN_STATUSES = ["open", "hooked", "in_progress", "blocked", "deferred", "closed"];
 const PLAN_ACTIVE = "active";
 const PLAN_ALL = "all";
+/** ...and the grouping this tab OPENS on (gc-43d), which is neither of those two.
+
+    `active` is a statement about work and it was the default until now. The operator
+    lost a plan to it: zombie-prototype-zj3 was a diagnosis bead whose deliverable WAS
+    the 5,003 characters of analysis in its design field, the agent closed it because its
+    work was genuinely finished, and the tab swallowed the document — "where is the plan
+    for zombie hit feel from last night? i dont see it at a glance in the plans. and
+    thats a problem".
+
+    A status tracks whether WORK is outstanding. It does not track whether the DOCUMENT
+    still matters, and this tab is an index of documents. So the default is the question
+    this tab is actually asking: what is still worth reading. That is every plan the
+    store has not closed — gc-6z8's rule, unchanged — plus every closed plan whose
+    standing says the document is still the point. See planStanding(). */
+const PLAN_READING = "reading";
 /** A status as a chip reads it: `bd`'s word, in sentence case, underscore spelled out.
     A bead with no status at all is a real shape in this store and gets said out loud. */
 const planStatusLabel = (k) => (k === "?" ? "No status"
   : k.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()));
 
+/* ---- what a closed plan's document is still for (gc-43d) ----
+
+   Four kinds, one field, and a default that errs toward showing. The field is
+   `close_reason` and the kind is on its first line — close.py writes that line and this
+   is the other end of the same format, which is the one place in this project where a
+   format is parsed in two languages. It is a single anchored regex for that reason, and
+   close.py's header names this function as its reader.
+
+   THE DEFAULT IS THE HALF THAT MATTERS, because almost every closed bead in any town
+   was closed from a terminal by an agent and carries no marker at all. An unfiled
+   closure is one nobody has said anything about, so:
+
+     · closed within PLAN_FRESH — it stays in the reading list, and the row says it is
+       unfiled. Nobody closes a plan at midnight and stops caring about it by morning,
+       which is the exact case this bead was filed for.
+     · older than that — it drops into history, where it is still one chip away.
+
+   Wrong toward showing costs a row in a list. Wrong toward hiding costs somebody a
+   morning, and that has already happened once. */
+const PLAN_FRESH = 3 * 86400 * 1000;
+const PLAN_STANDINGS = {
+  reading: { label: "still reading", list: true,
+    hint: "the document is the deliverable, or a decision is waiting on it" },
+  superseded: { label: "superseded", list: false,
+    hint: "another plan carries this now" },
+  delivered: { label: "delivered", list: false,
+    hint: "the work shipped — this is history" },
+  abandoned: { label: "abandoned", list: false,
+    hint: "not needed, and not coming back" },
+};
+/** close.MARK and close.HEAD, on this side of the wire. Anchored to the whole first
+    line so a reason that merely begins with the word is not read as filed. */
+const PL_FILED = /^CLOSED:[ \t]*([A-Za-z]+)(?:[ \t]+by[ \t]+(\S+))?[ \t]*$/;
+
+/** What a closed plan's document is still for — or null for one that is not closed.
+
+    `filed` is the difference between a decision somebody made and a default this
+    console applied, and every surface that draws a standing prints it, because "we do
+    not know" and "it was abandoned" are not the same sentence about somebody's plan. */
+function planStanding(b) {
+  if (!isClosed(b)) return null;
+  const raw = String(b.close_reason || "");
+  const hit = PL_FILED.exec(raw.split("\n")[0].trim());
+  const kind = hit && PLAN_STANDINGS[hit[1].toLowerCase()] ? hit[1].toLowerCase() : "";
+  const at = stamp(pick(b, CLOSED_DATE, null));
+  const fresh = at !== null && Date.now() - at < PLAN_FRESH;
+  const key = kind || (fresh ? PLAN_READING : "delivered");
+  return { kind: key, filed: !!kind, fresh,
+    successor: (hit && hit[2]) || "",
+    // The words after the marker, or the whole reason when nobody filed one.
+    reason: hit ? raw.split("\n").slice(1).join("\n").trim() : raw.trim(),
+    ...PLAN_STANDINGS[key],
+    // ...and the sentence is REPLACED for an unfiled closure rather than decorated,
+    // because the filed one is a claim ("the work shipped") and nobody made it. The
+    // console falls back to a kind so the list has a rule; it does not get to speak
+    // as though somebody chose it.
+    ...(kind ? {} : { hint: fresh
+      ? "closed in the last few days, and nobody has said what kind of closure it was "
+        + "— so it stays in the reading list until somebody does"
+      : "nobody said what kind of closure this was, and it is old enough that the "
+        + "console reads it as history" }) };
+}
+
+/** The one line a row or a header says about a closed plan, standing and provenance
+    together — never the label on its own, since an unfiled plan the console is merely
+    being careful about must not read as one somebody decided about. */
+function standingWords(s) {
+  if (s.filed) return s.label;
+  return s.fresh ? "closed recently — not filed" : "not filed";
+}
+
 /** Whether a plan survives the status chip. `active` is every status except closed —
     deferred and blocked included, because a parked plan is a decision somebody may want
-    back and history is exactly the thing this filter is separating out. */
+    back and history is exactly the thing that filter is separating out. `reading` is
+    that plus the closed plans whose document is still the point; see PLAN_READING. */
 function planStatusOk(b) {
   if (state.plansStatus === PLAN_ALL) return true;
   if (state.plansStatus === PLAN_ACTIVE) return !isClosed(b);
+  if (state.plansStatus === PLAN_READING) {
+    const s = planStanding(b);
+    return !s || s.list;
+  }
   return beadStatus(b) === state.plansStatus;
 }
 
@@ -4823,7 +5186,18 @@ function plansModel() {
     else if (!beadMatches(b, state.plansq)) hid.q += 1;
     else shown.push(b);
   }
-  return { m, all, shown: byNewest(shown, BEAD_DATE), hid };
+  // "Should point at the successor, and be findable FROM it" — so the edge is indexed
+  // both ways here rather than searched for twice. Built over every plan rather than
+  // over the visible ones, because the whole point of a supersession is that the plan
+  // it points at is the one still on screen while it is not.
+  const back = new Map();
+  for (const b of all) {
+    const s = planStanding(b);
+    if (!s || !s.successor) continue;
+    const to = key2(b.rig, s.successor);
+    back.set(to, [...(back.get(to) || []), b]);
+  }
+  return { m, all, shown: byNewest(shown, BEAD_DATE), hid, back };
 }
 
 /** What is not on screen and why, in words and in the store's own status names.
@@ -4834,7 +5208,12 @@ function plansModel() {
 function plansHiddenNote(hid) {
   const byStatus = {};
   hid.status.forEach((b) => {
-    const k = statusWord(b);
+    // A closed plan held back by the reading filter is held back for a REASON the
+    // reader chose or the console defaulted, and "17 closed" would hide that reason
+    // behind the word it is a refinement of. So the standing is the word here — which
+    // is also what makes "3 delivered" readable as "yes, that is what I filed".
+    const s = state.plansStatus === PLAN_READING && planStanding(b);
+    const k = s ? standingWords(s) : statusWord(b);
     byStatus[k] = (byStatus[k] || 0) + 1;
   });
   // Biggest group first — with seventeen closed and one blocked, the seventeen is the
@@ -4855,6 +5234,11 @@ function plansHiddenNote(hid) {
 function planRow(m, b) {
   const on = planKey() === key2(b.rig, b.id);
   const st = beadStatus(b);
+  // A closed row in this list is there for a reason, and the reason is the whole of
+  // gc-43d: it says the standing beside the status rather than instead of it, because
+  // the console may say what it thinks a document is for and may never stop saying what
+  // the store holds (gc-sa1). Words, not a colour — the badge is both.
+  const s = planStanding(b);
   return `
     <button type="button" class="row plan-row ${on ? "is-on" : ""}"
             data-plan="${esc(b.id)}" data-rig="${esc(b.rig || "")}" aria-pressed="${on}">
@@ -4871,6 +5255,8 @@ function planRow(m, b) {
       <span class="row-side">
         ${b.priority == null ? "" : `<span class="badge p${esc(b.priority)}">P${esc(b.priority)}</span>`}
         <span class="badge ${st === "closed" ? "ok" : st === "blocked" ? "bad" : ""}">${esc(st)}</span>
+        ${s ? `<span class="badge stand st-${esc(s.kind)}${
+  s.filed ? "" : " is-unfiled"}">${esc(standingWords(s))}</span>` : ""}
       </span>
     </button>`;
 }
@@ -4885,7 +5271,11 @@ function plansIndexHtml(m, shown, all, hid) {
   shown.length === all.length ? all.length : `${shown.length} of ${all.length}`}</span></h2>
     <p class="plans-index-note muted">Beads carrying a proposed plan or acceptance
       criteria, newest first.${state.plansStatus === PLAN_ACTIVE
-    ? " Active is everything the store has not closed." : ""}</p>
+    ? " Active is everything the store has not closed." : ""}${
+  state.plansStatus === PLAN_READING
+    ? " Still reading is everything the store has not closed, plus the closed plans"
+      + " whose document is still the point — filed that way, or closed too recently"
+      + " for anybody to have said." : ""}</p>
     ${hidden ? `<p class="plans-index-hid">${esc(hidden)}</p>` : ""}
   </div>`;
   if (loadingOf("backlog")) return head + SKEL;
@@ -4968,7 +5358,52 @@ function plansProseNodes() {
   return frag;
 }
 
-function plansDocHtml(m) {
+/** One end of a supersession, as a row that opens the plan at the other end.
+
+    A button when that plan is on this tab and plain text when it is not, because the
+    successor of a plan is often a bead nobody has written a plan on yet — and a control
+    that looks live and does nothing is worse than a sentence. Either way the id is
+    printed, so the answer to "where did this go" is readable from the page even when it
+    is not reachable from it. */
+function planLink(m, rig, id, lead) {
+  const b = m.items.find((x) => x.id === id && x.rig === rig);
+  const title = b ? b.title : "";
+  const body = `<span class="mono">${esc(id)}</span>${title ? ` ${esc(title)}` : ""}`;
+  return b && b.plan
+    ? `<button type="button" class="plan-jump" data-plan="${esc(id)}"
+         data-rig="${esc(rig)}">${esc(lead)} ${body}</button>`
+    : `<span class="plan-jump is-flat">${esc(lead)} ${body}${
+  b ? "" : " — not in the backlog the console last read"}</span>`;
+}
+
+/** What a CLOSED plan is still for, at the top of the document it is about (gc-43d).
+
+    It is here rather than only in the index because the index is where somebody finds a
+    plan and this is where they read one: a document that opens with no sign it was
+    closed, or with "closed" and nothing about what that means for the reader, is exactly
+    how a diagnosis bead ends up mistaken for finished business. It says the standing, who
+    said so, the reason as it was written, and both ends of a supersession.
+
+    Nothing here is a control except the two links, and neither of those writes. */
+function planStandingHtml(m, b, back) {
+  const s = planStanding(b);
+  const from = back.get(key2(b.rig, b.id)) || [];
+  if (!s && !from.length) return "";
+  return `<div class="plan-stand">
+    ${s ? `<p class="plan-stand-head">
+      <span class="badge stand st-${esc(s.kind)}${s.filed ? "" : " is-unfiled"}">${
+  esc(standingWords(s))}</span>
+      <span>${esc(s.hint)}.</span></p>` : ""}
+    ${s && s.successor ? `<p class="plan-stand-link">${
+  planLink(m, b.rig, s.successor, "Superseded by")}</p>` : ""}
+    ${from.map((p) => `<p class="plan-stand-link">${
+  planLink(m, p.rig, p.id, "Supersedes")}</p>`).join("")}
+    ${s && s.reason ? `<div class="prose-box plan-stand-why" tabindex="0" role="group"
+      aria-label="Why it closed">${esc(s.reason)}</div>` : ""}
+  </div>`;
+}
+
+function plansDocHtml(m, back = new Map()) {
   const note = writeNote(state.planNote, state.planBad, state.planAt);
   if (!state.plan) {
     return note + `<div class="plan-none">${empty(
@@ -4991,6 +5426,10 @@ function plansDocHtml(m) {
         ${b.priority == null ? "" : `<span class="badge p${esc(b.priority)}">P${esc(b.priority)}</span>`}
         ${meta.map((v) => `<span>${esc(v)}</span>`).join("")}
       </div>
+      <!-- What a closed plan is still FOR, and both ends of a supersession. Above the
+           source toggle and the acts because it changes how everything below it should
+           be read: "closed" on its own has already sent one document out of sight. -->
+      ${planStandingHtml(m, b, back)}
       <!-- The recovery path for the renderer, and the reason it is allowed to interpret
            somebody else's writing at all: whatever it decides a line meant, the line
            itself is one press away (gc-cmk). A toggle rather than two buttons, with a
@@ -5127,7 +5566,11 @@ function planToTop() {
     itself is APPENDED as nodes. Nothing an agent wrote passes through the first step.
     The scrollable blocks get their key after the append, since the count of them is
     whatever the plan turned out to contain. */
-function paintPlansDoc(m) {
+/** `back` is the supersession index (plansModel). It is passed in from the render that
+    already built one and re-derived otherwise, because the four other callers here are
+    presses — a toggle, a diagram settling, a prose read landing — and none of them is
+    on a poll. */
+function paintPlansDoc(m, back) {
   const el = $("#plans-doc");
   const key = planKey();
   const held = PL_DRAWN === key ? planAnchor() : null;
@@ -5159,7 +5602,7 @@ function paintPlansDoc(m) {
     ? { sel: at.id === "rv-draft" ? "#rv-draft" : `#plans-doc .q-text[data-q="${cssq(at.dataset.q)}"]`,
       at: [at.selectionStart, at.selectionEnd] } : null;
   qResetIds();
-  el.innerHTML = plansDocHtml(m || backlogModel("all"));
+  el.innerHTML = plansDocHtml(m || backlogModel("all"), back || plansModel().back);
   $("#plans-prose")?.append(plansProseNodes());
   // After the plan is in the document and before the scrollable blocks are keyed: the
   // notes and the marks are part of what a reader scrolls through, and a note's own
@@ -5203,7 +5646,7 @@ function paintPlansDoc(m) {
 }
 
 function renderPlans() {
-  const { m, all, shown, hid } = plansModel();
+  const { m, all, shown, hid, back } = plansModel();
   // The pill counts LIVE plans across the whole town rather than every plan ever
   // written — the same reason the tab opens on them. It is deliberately not the number
   // in the list beside it: a pill that moved when you picked a rig or typed in the
@@ -5258,7 +5701,7 @@ function renderPlans() {
   // An answer box is the same case (gc-cgp) with one difference: there is one under every
   // question rather than one on the page, so the freeze is keyed on somebody actually
   // being IN one rather than on a box existing.
-  if (!rvState().draft && !qTyping()) paintPlansDoc(m);
+  if (!rvState().draft && !qTyping()) paintPlansDoc(m, back);
   paintSelBar();
   paintPlanHistory();
   if (!mine) $("#plans-form").innerHTML = "";
@@ -5293,8 +5736,12 @@ function planStatusChips(all) {
   const extra = [...seen].filter((k) => !PLAN_STATUSES.includes(k)).sort();
   const keys = [...known, ...extra];
   const sel = state.plansStatus;
-  if (sel !== PLAN_ACTIVE && sel !== PLAN_ALL && !keys.includes(sel)) keys.push(sel);
-  return [[PLAN_ACTIVE, "Active"], [PLAN_ALL, "All"],
+  const groups = [PLAN_READING, PLAN_ACTIVE, PLAN_ALL];
+  if (!groups.includes(sel) && !keys.includes(sel)) keys.push(sel);
+  // The grouping this tab opens on comes first, because it is the question the tab is
+  // asking; `active` stays beside it rather than being replaced by it, since "what has
+  // the store not closed" is a different and perfectly good question.
+  return [[PLAN_READING, "Still reading"], [PLAN_ACTIVE, "Active"], [PLAN_ALL, "All"],
     ...keys.map((k) => [k, planStatusLabel(k)])];
 }
 
@@ -6716,6 +7163,14 @@ const DEC_KINDS = {
   // plan asked IS the decision the plan was waiting for, which is why it is recorded as a
   // comment rather than anywhere else.
   answer: { label: "Answered", cls: "ok", reads: "" },
+  // Nor is this one, and it is the loudest decision a plan gets (gc-43d): every other
+  // row in this list argues about what a plan should say, and this one ends it. It is
+  // the console's own record, like the two approvals above, so "reads as" is again the
+  // wrong word — the classifier recognised close.py's marker, it did not infer anything.
+  closure: { label: "Closed here", cls: "ok",
+    reads: "is this console's own record of the closure" },
+  "closure-failed": { label: "Closure, nothing happened", cls: "bad",
+    reads: "is this console's record of a closure that was never applied" },
   note: { label: "Note", cls: "", reads: "" },
 };
 const decKind = (k) => DEC_KINDS[k] || { label: k, cls: "" };
@@ -7139,6 +7594,8 @@ $("#view-plans").addEventListener("click", (ev) => {
   if (ev.target.closest("[data-form-cancel]")) return void closeForm();
   if (ev.target.closest("[data-form-save]")) return void submitForm();
   if (ev.target.closest("[data-dispatch-reload]")) return void rereadForApproval();
+  if (ev.target.closest("[data-close-again]")) return void closeReadAgain();
+  if (ev.target.closest("[data-close-repin]")) return void repinClose();
   if (ev.target.closest("[data-plan-seen]")) return void dismissPlanChange();
   const rvact = ev.target.closest("[data-rvact]");
   if (rvact) return void reviewClick(rvact.dataset.rvact, rvact.dataset.rv);

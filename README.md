@@ -39,8 +39,8 @@ town at `~/gt` (override with `--town`).
 |---|---|
 | **Overview** | Agents up, rigs, ready work, active hooks, escalations, unread mail · rig health · priority histogram · recently closed · and **Run the latest**: one button per rig that brings that rig's checkout up to date and runs whatever that rig declares "the latest, running" means — build a player and open it, restart a server, whatever it is. Your checkout does not move while agents merge to `origin`, and a build of a stale tree looks exactly like a current one. See [docs/run-latest.md](docs/run-latest.md) |
 | **Work** | What is in flight and who holds it; the scheduler's queue with each blocked item's blocker named, the capacity broken out and, in a sentence, why nothing is dispatching; convoy progress; and every ready issue, with live search and source/priority filters |
-| **Board** | The same beads as a kanban — columns are beads' own statuses (blocked always among them), plus one derived from the agents' screens: "Being worked", because nothing in Gas Town ever writes `in_progress` and a column keyed on it stands empty while polecats work. Swimlanes are the epic hierarchy, and clicking a card opens its gathered context, proposed plan and acceptance criteria beside the board. Where the console writes: draft a bead, revise the plan on one, link two, mail an agent to go and redraft it — and, on a console bound to your own machine, read a finished plan and approve it, which puts an agent on it. The same block of actions is on the Plans tab, which is the other place a plan gets read |
-| **Plans** | The Board says a plan exists; this is where one gets read. Every bead carrying a proposed plan or acceptance criteria, newest first, and the plan itself at full width with its structure rendered — headings, numbered states, sub-points, tables, fenced code and **mermaid diagrams**, drawn in the console's own palette — instead of dumped as a block. A diagram that does not parse says so where it stands, with its source, and the rest of the plan still reads; the source of any diagram is one press away. It opens on the plans that are **not closed**, because a town finishes most of what it plans and the finished ones bury the live ones; filter by status (`bd`'s own words) or by rig, search by title, id or assignee, and the count says how many plans the filters are holding back. Send an agent feedback on one, revise it yourself, or — on a console bound to your own machine — approve it and put an agent on it, all without leaving the plan you are reading; and if an agent rewrites it while you are reading, the page says so and says which parts moved. Under the plan sits **how it got there**: the decisions recorded against it — including the ones later withdrawn, which is the part a plan itself can never show — and every revision, with a readable prose diff of what each one changed |
+| **Board** | The same beads as a kanban — columns are beads' own statuses (blocked always among them), plus one derived from the agents' screens: "Being worked", because nothing in Gas Town ever writes `in_progress` and a column keyed on it stands empty while polecats work. Swimlanes are the epic hierarchy, and clicking a card opens its gathered context, proposed plan and acceptance criteria beside the board. Where the console writes: draft a bead, revise the plan on one, link two, mail an agent to go and redraft it, close one with a reason — and, on a console bound to your own machine, read a finished plan and approve it, which puts an agent on it. The same block of actions is on the Plans tab, which is the other place a plan gets read |
+| **Plans** | The Board says a plan exists; this is where one gets read. Every bead carrying a proposed plan or acceptance criteria, newest first, and the plan itself at full width with its structure rendered — headings, numbered states, sub-points, tables, fenced code and **mermaid diagrams**, drawn in the console's own palette — instead of dumped as a block. A diagram that does not parse says so where it stands, with its source, and the rest of the plan still reads; the source of any diagram is one press away. It opens on the plans **still worth reading** — everything the store has not closed, plus the closed ones whose document is still the point, because a town finishes most of what it plans and the finished ones bury the live ones, but a closed plan can be exactly the thing you are looking for; filter by status (`bd`'s own words) or by rig, search by title, id or assignee, and the count says how many plans the filters are holding back and why. Send an agent feedback on one, revise it yourself, close it with a reason the console reads back to you before it commits, or — on a console bound to your own machine — approve it and put an agent on it, all without leaving the plan you are reading; and if an agent rewrites it while you are reading, the page says so and says which parts moved. Under the plan sits **how it got there**: the decisions recorded against it — including the ones later withdrawn, which is the part a plan itself can never show — and every revision, with a readable prose diff of what each one changed |
 | **Backlog** | Each rig's whole plan with its structure intact: epic trees and dependency chains drawn as SVG, what is blocked and behind what, and why every closed bead closed |
 | **Agents** | Every agent in town — including the deacon's dogs and anything else holding a session — grouped by what it is actually doing, read from its screen: working, input staged, assigned, idle, done, parked, not started, stopped |
 | **Mail** | Inbox, plus compose with address autocomplete and voice dictation |
@@ -79,12 +79,13 @@ passthrough and no command palette:
 | `POST /api/bead-edit` | `bd update` — title, type, priority, and the four long fields | anywhere |
 | `POST /api/bead-link` | `bd dep add`, or `bd update --parent` | anywhere |
 | `POST /api/bead-review` | `bd comment` — a review of a plan, each note quoting the passage it is about | anywhere |
+| `POST /api/bead-close` | `bd comment`, then `bd close --reason` — one plan, with what kind of closure it was | anywhere |
 | `POST /api/dispatch` | `bd comment`, then `gt sling` | **your own machine only** |
 | `POST /api/run-latest` | `git fetch`, `git merge --ff-only`, then the rig's declared steps | **your own machine only** |
 
-**Nothing deletes.** There is no close, no delete and no unlink. `run-latest` never
-stashes, forces, resets or checks out either: a tree it cannot fast-forward is left exactly
-as it was, and it says why.
+**Nothing deletes.** There is no delete, no reopen and no unlink, and closing is the only
+status this console can set. `run-latest` never stashes, forces, resets or checks out
+either: a tree it cannot fast-forward is left exactly as it was, and it says why.
 
 Every edit is optimistic: the request carries what the console had, the server re-reads the
 bead, and a field somebody else moved in the meantime is **rejected and shown**, never merged
@@ -102,6 +103,31 @@ is bounded by the same two checks as every other bead write — a rig the consol
 backlog for, and a bead that rig's backlog carried. It is how the Plans tab's markup gets
 recorded: several notes in one pass, one comment, and the mail that wakes the agent is the
 send that already existed.
+
+### Closing a plan does not hide it
+
+`bead-close` exists because a plan was lost to the alternative. A diagnosis bead whose whole
+deliverable was its analysis was closed by the agent that wrote it — correctly, its work was
+finished — and the Plans tab, which opens on plans that are not closed, swallowed the
+document. A status tracks whether **work** is outstanding; it says nothing about whether the
+**document** still matters, and that tab is an index of documents.
+
+So closing asks what kind of closure it is: *superseded* (and by which plan — it points at
+its successor, and the successor points back), *delivered*, *still worth reading*, or
+*abandoned*. The first and third stay in the reading list; the other two file the plan away
+with its reason intact. It is one field — the kind goes on the first line of `close_reason`,
+so `grep '^CLOSED:'` finds every filed closure and no schema changed — and one good default:
+anything unfiled stays in the reading list for a few days, because almost every bead in a
+town is closed from a terminal and being wrong in that direction costs a row in a list rather
+than somebody's morning.
+
+The reason gets **one confirming pass** before it commits. You write it, press once, and the
+console reads it back — "you mean ba-40 carries this now" — with the kind it inferred already
+picked. Press again and it is closed. The first press writes nothing at all. What reads your
+sentence is a word matcher and not an agent, so the page says which word it went on and the
+correction is a select away. Nothing is deleted: the plan, its revisions and its decisions
+stay where they are, and the closure joins them as a decision of its own — which is usually
+the question somebody has six weeks later, not *that* it stopped but *why*.
 
 ### Approving a plan starts an agent
 

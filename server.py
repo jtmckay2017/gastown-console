@@ -22,6 +22,7 @@ from urllib.parse import urlparse, parse_qs
 import answers
 import backlog
 import beads
+import close
 import dispatch
 import edit
 import flight
@@ -487,6 +488,42 @@ def _land_comment(payload, code):
     return payload, code
 
 
+def close_bead(body, client):
+    """One plan closed, with the reason the operator gave for it (gc-43d). The only write
+    here that lands in BOTH cached panels, because a closure is two things at once: the
+    bead moved, which is the `backlog` panel's business, and a decision was recorded,
+    which is the `history` panel's. write_bead folds one and review_plan folds the other;
+    this is the seam where they meet, and it is the whole reason this handler is not just
+    another lambda in the table below.
+
+    The read phase is the other thing worth seeing here. `phase: "read"` returns what the
+    console made of the typed reason and writes nothing at all — no `bd`, no cache, no
+    mark_due — so the confirming pass costs one round trip and cannot leave anything
+    behind if the operator changes their mind. See close.py's header."""
+    with _guard:
+        panel = _cache["backlog"]["data"]
+    repos = [] if DEMO else beads.repos(_status(), TOWN)
+    payload, code = close.apply(body, repos, panel, DEMO, client)
+    if code != 200 or payload.get("phase") == "read":
+        return payload, code
+    patched = backlog.apply_write(panel, payload["rig"], payload["bead"], payload["prose"])
+    with _guard:
+        if _cache["backlog"]["data"] is panel:
+            _cache["backlog"]["data"] = patched
+    with _guard:
+        hist = _cache["history"]["data"]
+    fresh = history.apply_comment(hist, payload["rig"], payload["id"], payload["comment"])
+    with _guard:
+        if _cache["history"]["data"] is hist:
+            _cache["history"]["data"] = fresh
+    # A closed bead leaves the ready list and the in-flight list as well as changing on
+    # the board, and its decision record has a new entry. `questions` too, and that one is
+    # not obvious: a closed plan's open questions are history rather than a decision
+    # waiting on anybody (see questions.state), so the cross-plan list has to drop them.
+    mark_due("backlog", "history", "ready", "flight", "questions")
+    return payload, code
+
+
 def write_bead(action, body):
     """One bead write, and the one thing a handler has to do around it: fold the answer
     into the panel it came from. edit.py owns the write and every judgement in it — what
@@ -520,8 +557,10 @@ def write_bead(action, body):
 
 # The allowlist. Everything else that arrives at do_POST is a 404, and there is no shell
 # passthrough behind any of these — each one is a fixed argv assembled from validated
-# fields. Note what is still NOT here: no delete and no close. Removing a bead is a
-# different risk class, and closing one is a claim about work this console cannot check.
+# fields. Note what is still NOT here: no delete, no reopen, no status change other than
+# the closure below, and nothing that touches more than one bead. Removing a bead is a
+# different risk class, and a console that could close AND reopen could toggle the
+# meaning of every list on the page.
 #
 # TWO FURTHER ENTRIES, "dispatch" AND "run-latest", ARE ADDED BELOW AND ONLY ON THE
 # LOOPBACK. They are not in this literal because they must be absent rather than refused
@@ -546,6 +585,17 @@ WRITE_ACTIONS = {
     # rows for exactly review's reasons: it starts nothing, destroys nothing, and cannot
     # reach a bead the console has not already drawn. Read answers.py's header.
     "plan-answer": answer_plan,
+    # The eighth, and the one this comment used to say would never be here (gc-43d). It
+    # is here because the operator asked for it in as many words, which is the sign-off
+    # the note above reserves this decision for — and it is here rather than beside the
+    # two loopback-only rows because what it can do to a machine is nothing: it changes
+    # one bead's status and appends a reason and a comment. It cannot delete, cannot
+    # reopen, cannot touch a field a plan is written in, and cannot start anything.
+    #
+    # What made it a design decision rather than a feature is the SECOND half of that
+    # bead: a closed plan may still be the document somebody needs, so closing must not
+    # mean hiding. That judgement lives in close.py and in the Plans tab, not here.
+    "bead-close": close_bead,
 }
 
 

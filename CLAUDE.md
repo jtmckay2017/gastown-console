@@ -149,8 +149,9 @@ is the progress of a build they just started.
 so no read path can shell out — or touch a real transcript, or a real tmux socket, or a real
 beads repo — with fixtures loaded.
 
-**Writes are the other shape and they are allowed to block.** `POST /api/mail`, the three bead
-writes (`edit.py`) and the dispatch (`dispatch.py`) call `gt`/`bd` on the request thread on
+**Writes are the other shape and they are allowed to block.** `POST /api/mail`, the six bead
+writes (`edit.py`, `review.py`, `answers.py`, `close.py`) and the dispatch (`dispatch.py`)
+call `gt`/`bd` on the request thread on
 purpose. A write happens when somebody presses a button, it is one call rather than a poll, and
 it has to be synchronous: the operator is owed an answer about whether it landed, and a write
 queued onto the scheduler could not give one — it would be exactly the fire-and-forget the
@@ -171,8 +172,9 @@ boots a rig, and it is allowed three minutes. That is deliberate: the worst answ
 failed" about a dispatch that actually ran, so on a timeout it says it does not know, rather
 than guessing at the cheaper-sounding half.
 
-Every place that spawns a subprocess (`refresh()`, `send_mail()`, `edit.py`, `dispatch.py`,
-`latest.py`, and `panes.py`/`beads.py` beneath them) is demo-guarded. Keep it that way.
+Every place that spawns a subprocess (`refresh()`, `send_mail()`, `edit.py`, `review.py`,
+`answers.py`, `close.py`, `dispatch.py`, `latest.py`, and `panes.py`/`beads.py` beneath
+them) is demo-guarded. Keep it that way.
 
 ## Hard constraint 3: nothing is reachable by mouse only
 
@@ -273,13 +275,14 @@ unfinished feature.
 | `bead-link` | `bd dep add`, or `bd update --parent` | `edit.py` | anywhere |
 | `bead-review` | `bd comment` — a human's markup of a plan, each note quoting its passage | `review.py` | anywhere |
 | `plan-answer` | `bd comment` — a human's answers to the questions a plan asks, each carrying its options | `answers.py` | anywhere |
+| `bead-close` | `bd comment`, then `bd close --reason` — one plan, filed as one of four kinds of closure | `close.py` | anywhere |
 | `dispatch` | `bd comment`, then `gt sling` | `dispatch.py` | **the loopback only** |
 | `run-latest` | `git fetch`, `git merge --ff-only`, then the rig's declared steps | `latest.py` | **the loopback only** |
 
 Two *surfaces* open these forms — the Board tab's pane and the Plans tab — and that is a
-front-end fact, not a seventh and eighth endpoint. `HOSTS` in `app.js` is the whole of the
+front-end fact, not an eighth and ninth endpoint. `HOSTS` in `app.js` is the whole of the
 difference between them (which element the form paints into, what repaints around it,
-which bead it opens on, and the words on its four buttons); everything below it — what is
+which bead it opens on, and the words on its five buttons); everything below it — what is
 sent, what a conflict is, how a refusal is spoken — is one implementation that does not
 know which tab it is on. Keep it that way: a second copy of the conflict handling is a
 second thing to get wrong about somebody else's writing.
@@ -311,8 +314,28 @@ parsers, one owner each: `review.py` and `answers.py`, both read back by `histor
 line that opens an entry (`[n] <field>`) is shared and lives in `review.head_of()`; a
 second spelling of it is the divergent-copies failure this town keeps paying for.
 
-**All five writes are on both surfaces, `dispatch` included** (gc-d6t), out of one block —
-`beadActs()`. gc-e71 left the approval on the Board only, on the reasoning that approving
+**The eighth row is the one this document used to say would never be here** (gc-43d), and
+reversing an absence needs the same weight as declaring one. The operator asked for it in
+as many words — "how do i close a plan in the console? like one we dont need. it should
+analyze my close reason and confirm and add as a revision history" — which is exactly the
+sign-off the paragraph below reserves this call for. What the old note said was that
+"closing one is a claim about work that the console cannot verify", and that is still true:
+so this endpoint does not make the claim. It records the OPERATOR's claim, in their own
+words, with a kind attached, and everything in `close.py` is about making that record worth
+having. It is in this table rather than beside the two loopback-only rows because what it
+can do to a machine is nothing — one bead's status, one appended reason, one comment. It
+cannot delete, cannot reopen, cannot touch a field a plan is written in, and starts nothing.
+
+What made it a design decision rather than a feature is the OTHER half of that bead, and it
+is in the Plans tab section below rather than here because it is not about the endpoint at
+all: **a closed plan may still be the document somebody needs, so closing must not mean
+hiding.** A close button wired straight to `bd close` would have shipped the bug it was
+asked to fix.
+
+**All six writes are on both surfaces, `dispatch` and `bead-close` included** (gc-d6t,
+gc-43d), out of one block — `beadActs()`. gc-e71 left the approval on the Board only, on the reasoning that approving
+**All six writes are on both surfaces, `dispatch` and `bead-close` included** (gc-d6t,
+gc-43d), out of one block — `beadActs()`. gc-e71 left the approval on the Board only, on the reasoning that approving
 a plan and reading one are different acts; the operator used it and said otherwise: "i
 should be able to send for approval from the plans tab right?" They are right, and the
 scoping was the error. The whole gate is *that a human read the plan*, and the Plans tab
@@ -324,17 +347,24 @@ be read on the way through. On Plans that form does not redraw the plan — the 
 above it *is* the pinned copy, held still for the life of the form — but it does name any
 part of the plan that is empty, which the document cannot, since it draws what is written.
 
+Closing joined that block on the same reasoning and it did not need arguing twice: a plan
+is closed when somebody has finished reading it, and that is this tab. It sits between the
+three that describe a bead and the one that starts an agent, because those three change
+what a plan says and these two decide what happens to it.
+
 **What is deliberately absent is as much of the design as what is there.** There is no delete,
-no close, no status change and no unlink — and no pause, resume or clear on the scheduler
-either. A planning surface that can destroy a bead is a different risk class, and closing one
-is a claim about work that the console cannot verify. The Work tab's queue view can say in
+no reopen, no unlink, no bulk anything, and no status change other than the closure above —
+and no pause, resume or clear on the scheduler either. A planning surface that can destroy a
+bead is a different risk class. Reopening is `bd update`'s job on purpose: a console that
+could close AND reopen could toggle the meaning of every list on the page, where one that can
+only close is a console that can file a decision and not take one back. The Work tab's queue view can say in
 words why nothing is dispatching precisely *because* it cannot do anything about it: reading a
 stalled queue and restarting one are two different risk classes as well, and a scheduler
 control is not a thing that arrives as part of a diagnostic. `bd`'s vocabulary is much larger
 than this table and the gap is the point — adding a row to it is a design decision that needs a
 human, exactly like a new endpoint is.
 
-**And the sixth row builds and launches a binary** (gc-7xg). `run-latest` brings a rig's
+**And one row builds and launches a binary** (gc-7xg). `run-latest` brings a rig's
 checkout up to date and runs whatever *that rig* declares "the latest, running" means. It
 is the same posture as `dispatch` — loopback only, absent rather than disabled — for the
 same reason: it is the most powerful thing the console can do to a machine, even though it
@@ -390,7 +420,8 @@ bead. This town spent 2026-08-07 cataloguing threshold-triggered destructive act
 hq-97l, hq-g7g); hq-ayx is the finding that ties them together, and a timer that slings would
 contradict it directly.
 
-Three properties hold for every bead write — `edit.py`'s three and `dispatch.py`'s one alike —
+Three properties hold for every bead write — `edit.py`'s three, `review.py`'s one,
+`answers.py`'s one, `close.py`'s one and `dispatch.py`'s one alike —
 and a change that breaks any of them is wrong:
 
 - **It can only touch a bead the console has already drawn.** `edit.apply()` and
@@ -460,7 +491,7 @@ Other things not to erode:
 - Binding off localhost auto-generates a token (`--token`, or `--no-auth` to opt out). The token
   is a speed bump, not authentication; the README correctly points people at Tailscale/WireGuard.
   That is exactly why the console **drops a capability** rather than trusting the token when it
-  is bound past the loopback: reads and the four bead writes stay, `dispatch` goes. Startup says
+  is bound past the loopback: reads and the six bead writes stay, `dispatch` goes. Startup says
   which of the two consoles you are running, out loud, in the banner.
 - `_page()` fills one named marker into `index.html` and nothing else fills anything anywhere.
   It is there so the loopback-only rule can be *inspected* rather than believed — a control
@@ -536,6 +567,7 @@ Other things not to erode:
 | `edit.py` | The bead writes: create, edit, link. Owns what may be written, what a conflict is, and the re-read that makes "saved" mean the store agrees. Allowed to be slow on a request path, and the header says why. Its `values`/`norm`/`carried`/`done`/`no` are public because `dispatch.py` answers in the same shape — one payload shape for the pane, not two. |
 | `questions.py` | The `questions` read: every open question in every plan in town, and which have been answered. Scans prose the `backlog` refresh already fetched — so a question is never a cadence apart from the plan it is in — and asks `bd comments` only of the beads that carry one. Owns WHERE a question starts (a ```question fence, an OPEN QUESTIONS heading) and deliberately not what one SAYS: that is `qBlocks()` in `app.js`, beside the renderer, because it is a markdown dialect and this console has one markdown parser. The cut is generous on purpose — a tighter one would need this file to know what a heading is, which is the front end's rule and would be a second copy of it. |
 | `answers.py` | The seventh write, and `review.py`'s twin: one `bd comment` carrying the operator's answers — the question, the options that were offered, the one taken, and whatever he wrote instead. Owns that record's FORMAT (parsed back in `history.py`) and every bound on it. It knows nothing about how a question is written down; it is handed the question as a string the front end already read. It mails nothing. |
+| `close.py` | The eighth write, and the one this document used to say would never exist (gc-43d). Owns four things: the FORMAT a closure is filed in (the kind on the first line of `close_reason`, read back here and in `app.js`'s `planStanding()` — the one format in this project parsed in two languages, and named at both ends); the reading pass that answers "you mean this was superseded by ba-40" without an agent and says which word it went on; the four checks around the write; and the decision record that puts a closure in the decisions view beside every other decision. Read its header before changing what a kind means — the DEFAULT is the half that matters, and it errs toward showing. |
 | `review.py` | The sixth write, and the smallest: one `bd comment` carrying a human's review of a plan, each note quoting the passage it is about. Owns the record's FORMAT — written here, parsed back in `history.py`, which is why that is an import and not a second copy of a marker — and every bound on what a note may say. It mails nothing: the send beside it is `POST /api/mail`, unchanged and posted second. |
 | `dispatch.py` | The fifth write, and the only one that *starts* something: approve a plan, record the approval, `gt sling`. Loopback only. Owns all four guards and its own `gt` invocation, because `gt sling` answers in prose rather than JSON and a write wants its failure text. Read its header before changing a line of it — every paragraph in there is a decision somebody already argued through. |
 | `latest.py` | The `latest` read and the `run-latest` write: what each rig declares "the latest, running" means, and the detached runner that does it. Loopback only. The one write that does not block on its own work — the job is a second process, in its own session, with its state on disk, which is what lets the console's own rig restart the console and still have the finished run to show afterwards. Owns the fast-forward safety for every rig, because that is the part nobody should be writing twice. |
@@ -574,18 +606,65 @@ else the pinned version supports works too. All of it rests on a fence keeping i
 string, which is why `planBlocks()` carries `lang` and why `data-lang` is still on the
 `<code>` in the source view.
 
-**It opens on the plans that are not closed, and that default is the feature** (gc-6z8). A
-town finishes most of what it plans — nineteen plans, two of them live, the first time this
-tab was pointed at a real backlog — so an unfiltered list is a history book with this week's
-work buried in it. The status chips are `bd`'s own words, read off the plans actually in hand
-so an unfamiliar status gets a chip rather than a silent omission; `active` is the one
-grouping over that vocabulary and it is defined by subtraction, in those words, on the page.
-Whatever the filters hold back is said in the index head, by count and by status — a filtered
-list that looks like the whole list is a failure this console has hit more than once, and the
-number above the rows is never the whole answer. Note what this tab does *not* borrow:
+**It opens on the plans that are still worth reading, and that default is the feature**
+(gc-6z8, corrected by gc-43d). A town finishes most of what it plans — nineteen plans, two of
+them live, the first time this tab was pointed at a real backlog — so an unfiltered list is a
+history book with this week's work buried in it. The status chips are `bd`'s own words, read
+off the plans actually in hand so an unfamiliar status gets a chip rather than a silent
+omission; the groupings over that vocabulary are defined by subtraction, in those words, on
+the page. Whatever the filters hold back is said in the index head, by count and by status — a
+filtered list that looks like the whole list is a failure this console has hit more than once,
+and the number above the rows is never the whole answer.
+
+**The default was `active` and that was the bug** (gc-43d). `active` is everything the store
+has not closed, which is a statement about WORK. The operator lost a plan to it within a day
+of using this tab for real: zombie-prototype-zj3 was a diagnosis bead whose whole deliverable
+was the 5,003 characters of analysis in its design field, the agent wrote them and closed the
+bead because its work was genuinely finished — and the document went off the tab. "where is
+the plan for zombie hit feel from last night? i dont see it at a glance in the plans. and
+thats a problem". Nothing misbehaved. **A status tracks whether work is outstanding; it does
+not track whether the document still matters**, and this is an index of documents.
+
+So the default grouping is `reading`: everything `active` held, plus the closed plans whose
+document is still the point. Which those are is ONE FIELD and a GOOD DEFAULT rather than four
+new statuses — `close_reason`, with the kind on its first line, written by `close.py` and read
+back by `planStanding()`. `superseded` and `still reading` stay in the list; `delivered` and
+`abandoned` file the plan away with its reason intact; a supersession is drawn at BOTH ends,
+so the plan that was replaced points at its successor and the successor points back.
+
+And the default is the half that matters, because almost every closed bead in any town was
+closed from a terminal by an agent and carries no marker at all. An unfiled closure less than
+`PLAN_FRESH` old stays in the reading list and the row says nobody filed it; an older one
+drops to history. Wrong toward showing costs a row in a list. Wrong toward hiding costs
+somebody a morning, and that is the thing that already happened. Do not tighten that window,
+or make the default `delivered`, without reading gc-43d first.
+
+Note what this tab does *not* borrow:
 `workLane()`'s "being worked" substitution belongs to the two surfaces that ask what is
 happening right now, and a derived lane here would be a third spelling of a bead's state on a
 tab that asks what was written down.
+
+**And a plan can be closed from here, with a reason that gets read back** (gc-43d). "it
+should analyze my close reason and confirm and add as a revision history." Three things
+about that are decisions rather than implementation:
+
+* **It is two presses over one endpoint, and the first writes nothing.** The reason goes up
+  to be read, the console answers with what it made of it — "You mean ba-40 carries this
+  now" — with the kind already picked in the box beside it, and the second press closes it.
+  What reads the sentence is a WORD MATCHER and not an agent: there is no model in this
+  console and constraint 1 says there will not be one, and mailing an agent to ask is not
+  one round trip. So it is `history._classify()`'s bargain exactly — it guesses, it shows
+  the word it guessed from, and the correction is a select away and is what gets filed. The
+  page says "the console read that as", never "this is".
+* **A reason that says nothing is pushed back on once.** "not needed" is worthless in three
+  months; the valuable ones name what superseded a plan or what was learned. `close.py`'s
+  `_thin()` is that check, and it asks the operator's own question back at them rather than
+  refusing their words.
+* **The closure is a decision, so it goes in the decisions list** (part 4 of that bead). A
+  `bd comment` written before the `bd close`, the same order and for the same reason
+  `dispatch.py` records an approval before it slings — and, like it, a failure afterwards
+  goes on the record too, because a trail claiming something closed when nothing did is
+  worse than no trail. Six weeks later the question is never *that* a plan stopped.
 
 **And a passage can be marked up and argued with** (gc-ljj). The operator, after reading
 plans here for real: "i need a way to highlight and leave comments and send that. gives
@@ -697,7 +776,7 @@ be done to a bead — edit it, link it, mail an agent about it, approve it and s
 one block (`beadActs()`) drawn identically here and on the Board's pane, so neither tab can
 quietly grow a capability the other one lacks. `HOSTS[…].acts` is the only difference and it
 is only the wording.
-| `static/app.js` | Fetch, state, and all rendering. Vanilla JS, no framework. Nine lists drill a row down into the rest of what its read already carried; the shared half of that is the "expandable detail" section near the top — `state.open`, `expandRow()`, `detailGrid()`, `prose()`, `paint()`, `expander()`. Expansion keys are namespaced per panel, because one flat set would let a mail id and a rig name mean the same row. It also carries the console's **one renderer** — `planBlocks()`/`planNodes()` in the "plans" section, which turns an agent's `design` field into a document: markdown headings, emphasis, links, tables, blockquotes, rules, nested lists and fenced code that keeps its language, plus the caps headings and hanging-indent numbered states this town's agents were writing first. It is hand-rolled and stays hand-rolled (a markdown dependency breaks constraint 1) and it stays on the *client* (a second server-side markup generator is what `graph.py`'s header asks not to have). **It builds DOM nodes and never a string of markup** — see the next section. The "diagrams" section below it is where the one vendored dependency lives: it loads mermaid on the first ```mermaid fence, rebuilds the SVG that comes back through its own allowlist, and puts it in a shadow root. The section under that is the review (gc-ljj): one flattener (`rvIndex`) that both takes a quote and finds it again, the three placements a note can end up in, and note cards built through the same `pel()` allowlist as the plan — because a note round-trips through the database and comes back untrusted. And the section under THAT is the questions (gc-cgp): `qBlocks()`, the console's only definition of what a question in a plan IS — a recognition pass over blocks `planBlocks()` already produced rather than a branch inside it, which is what lets the same code read a snippet from a plan nobody has open for the cross-plan list, with no second parser anywhere and none on the server. The cards it draws go through `pel()` for the review's reason twice over: the question and every option are an agent's words, on controls, on a page that can dispatch. |
+| `static/app.js` | Fetch, state, and all rendering. Vanilla JS, no framework. Nine lists drill a row down into the rest of what its read already carried; the shared half of that is the "expandable detail" section near the top — `state.open`, `expandRow()`, `detailGrid()`, `prose()`, `paint()`, `expander()`. Expansion keys are namespaced per panel, because one flat set would let a mail id and a rig name mean the same row. It also carries the console's **one renderer** — `planBlocks()`/`planNodes()` in the "plans" section, which turns an agent's `design` field into a document: markdown headings, emphasis, links, tables, blockquotes, rules, nested lists and fenced code that keeps its language, plus the caps headings and hanging-indent numbered states this town's agents were writing first. It is hand-rolled and stays hand-rolled (a markdown dependency breaks constraint 1) and it stays on the *client* (a second server-side markup generator is what `graph.py`'s header asks not to have). **It builds DOM nodes and never a string of markup** — see the next section. The "diagrams" section below it is where the one vendored dependency lives: it loads mermaid on the first ```mermaid fence, rebuilds the SVG that comes back through its own allowlist, and puts it in a shadow root. The section under that is the review (gc-ljj): one flattener (`rvIndex`) that both takes a quote and finds it again, the three placements a note can end up in, and note cards built through the same `pel()` allowlist as the plan — because a note round-trips through the database and comes back untrusted. And the section under THAT is the questions (gc-cgp): `qBlocks()`, the console's only definition of what a question in a plan IS — a recognition pass over blocks `planBlocks()` already produced rather than a branch inside it, which is what lets the same code read a snippet from a plan nobody has open for the cross-plan list, with no second parser anywhere and none on the server. The cards it draws go through `pel()` for the review's reason twice over: the question and every option are an agent's words, on controls, on a page that can dispatch. `planStanding()` is over in the plans section and is the other end of `close.py`'s format (gc-43d) — the one place in this project a format is parsed in two languages, which is why it is a single anchored regex and is named at both ends. |
 | `static/app.css` | Themes via `:root` custom properties + `:root[data-theme="light"]`. |
 | `start.sh` | Restart helper; `--lan` binds `0.0.0.0` and prints a tokenized URL. |
 
@@ -715,6 +794,13 @@ sitting on a stale title while the next read runs. So creating a bead, editing o
 two are all verifiable with no town attached, and the demo is where you check that a change to
 `edit.py` still refuses what it should. Live is still where you check that `bd` agrees.
 
+**So does closing one** (gc-43d), and both halves of it: the reading pass never touches `bd`
+at all, so it is the same code live and in demo, and the closure itself patches the `backlog`
+panel and the `history` one — a closed plan moves in the index and its record appears in the
+decisions list under it in the same beat. `--demo` is therefore where you check what a kind
+does to the index, which is the part of that bead that is not about the endpoint. `bd close`'s
+own flags are the one thing demo cannot check; that needs a town.
+
 Demo mode must keep working. It is the project's 10-second first impression and the only
 verification path a contributor without a town has.
 
@@ -729,6 +815,16 @@ Two rules follow from that:
   "nothing written down" and not "not carried".
 - **Fixtures must match the real shape of `gt --json` output.** If you change what a renderer
   expects, change `demo.py` in the same commit.
+- **`ma-7` is gc-43d's acceptance test and it is a whole bead rather than a prose entry.**
+  A closed DIAGNOSIS plan, closed from a terminal fourteen hours ago with nobody having
+  filed what kind of closure it was — zombie-prototype-zj3's exact shape, which is the plan
+  the operator went looking for and could not find. It must be visible in the index on the
+  default filter, marked as an unfiled recent closure; push its `hours` past `PLAN_FRESH`
+  and it must drop into history, which is the other half of the same default. Beside it,
+  `hq-33p` is filed `delivered` and `ma-9` is filed `superseded by ma-12` — both written by
+  `close.render()` rather than pasted, so a change to the format cannot leave the fixtures
+  agreeing with the old one — and `wp-98` is left unfiled and recent. Those four are the
+  four outcomes of `planStanding()` on one page.
 - **The review fixture is the anchoring test, and it lives in the `history` fixture rather
   than beside the prose** (gc-ljj), because a recorded review IS a comment. `ba-34` carries
   one, written by `review.render()` rather than pasted in, with three notes chosen to be

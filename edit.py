@@ -7,11 +7,14 @@ agent that writes it. The one thing missing was the operator's own hand on the b
 so this module is deliberately small, and everything it does is `bd create`, `bd update`
 and `bd dep add` against the rig's own database.
 
-WHAT IT DELIBERATELY CANNOT DO. There is no delete, and there is no status change: a
-planning surface that can destroy a bead is a different risk class, and closing or
-dispatching one is somebody signing off on work (gc-dzd) rather than editing a plan.
-Nor is there an unlink — adding the wrong edge is currently fixed with `bd`, which is
-worse than it should be and is filed rather than smuggled in here.
+WHAT IT DELIBERATELY CANNOT DO. There is no delete and no status change: a planning
+surface that can destroy a bead is a different risk class, and moving one to closed or
+onto a hook is somebody signing off on work (gc-dzd, gc-43d) rather than editing a plan.
+Both of those now exist — dispatch.py and close.py — and both are their own module for
+exactly that reason: a sign-off has guards an edit does not, and folding either into
+this file would put them behind a Save button. Nor is there an unlink — adding the wrong
+edge is currently fixed with `bd`, which is worse than it should be and is filed rather
+than smuggled in here.
 
 THE THREE RULES THE FEATURE IS BUILT ON, all of them lessons this town has already paid
 for, and none of them optional:
@@ -60,8 +63,9 @@ import beads
 # The console's name for a field -> the name `bd` stores it under. The prose half is
 # taken from backlog.PROSE rather than restated: the pane already reads those fields
 # under those names, and two spellings of one field is the failure this town keeps
-# paying for. close_reason is dropped from it — bd writes that when a bead is closed,
-# and closing a bead is not one of the console's writes.
+# paying for. close_reason is dropped from it, and stays dropped now that the console can
+# close a plan (close.py): `bd close --reason` is the one thing that writes that field,
+# so it keeps saying why a bead closed instead of becoming a seventh box in this editor.
 FIELDS = {"title": "title", "priority": "priority", "type": "issue_type",
           **{name: field for name, field in backlog.PROSE if field != "close_reason"}}
 # ...and the flag that writes each one. `bd create` and `bd update` take the same set.
