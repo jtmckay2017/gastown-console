@@ -139,6 +139,14 @@ const state = {
   // is stored anywhere until Send — a draft review is writing, not a record, and the
   // page says so rather than implying an autosave that does not exist.
   review: { on: false, notes: [], draft: null, sel: null, seq: 0 },
+  // The answers in hand to the questions the open plan asks (gc-cgp). `hold` is keyed by
+  // the question itself — which field it was asked in and what it says — because a plan
+  // is rewritten under the reader and a position would be wrong by Tuesday. Per plan and
+  // stored nowhere until Send, exactly like the review above it: an answer is a decision,
+  // and the page says out loud that it has not been recorded yet rather than implying an
+  // autosave that does not exist. `jump` is a question the cross-plan list asked to be
+  // taken to, held for the beat between choosing the plan and its prose arriving.
+  answers: { hold: {}, jump: "" },
   // The `history` panel as fetched on its own, the moment a plan is picked. The steady
   // source is the snapshot — the poll that draws this tab is the poll that renews the
   // lease — but a lease opened a quarter of a second ago is not in the snapshot yet,
@@ -2768,9 +2776,12 @@ function openForm(kind, hostName = "board") {
     // themselves, written by the server, so editing the covering letter cannot quietly
     // change the record of what was said about which passage.
     const notes = hostName === "plans" ? rvState().notes : [];
-    fields = { to: b.assignee || "",
-      subject: notes.length ? `Review of ${b.id} — ${b.title}` : `${b.id} — ${b.title}`,
-      message: notes.length ? rvMessage(b) : "" };
+    const said = hostName === "plans" ? qInHand() : [];
+    const subject = notes.length && said.length ? `Review of ${b.id} — ${b.title}`
+      : said.length ? `Answers on ${b.id} — ${b.title}`
+        : notes.length ? `Review of ${b.id} — ${b.title}` : `${b.id} — ${b.title}`;
+    fields = { to: b.assignee || "", subject,
+      message: notes.length || said.length ? rvMessage(b) : "" };
   }
   state.form = {
     kind,
@@ -2796,6 +2807,13 @@ function openForm(kind, hostName = "board") {
     // press writing the same pass onto the bead twice when only the mail failed.
     notes: kind === "mail" && hostName === "plans" ? rvState().notes.map((n) => ({ ...n })) : [],
     recorded: false,
+    // The same, for the answers this send is carrying (gc-cgp). Two records rather than
+    // one because they ARE two records — a note is about a passage, an answer settles a
+    // question and carries the options it was chosen from — and `answered` is what stops
+    // a second press writing the same decisions onto the bead twice when only the mail
+    // failed, exactly as `recorded` does for the notes.
+    answers: kind === "mail" && hostName === "plans" ? qInHand().map((a) => ({ ...a })) : [],
+    answered: false,
     // Set by the server's own refusal, never guessed at here: a repeat approval, a bead
     // already on a hook, a bead with no plan on it at all.
     reasons: [],
@@ -2952,22 +2970,43 @@ function linkForm(m, f) {
 /** The other half of the loop, and not a new write: this is the same allowlisted
     `POST /api/mail` the Mail tab uses, prefilled with the bead so the agent it wakes
     knows which plan it is being asked about. */
+/** One answer, as it reads in the list of what a press is about to record. The chosen
+    option is spelled out rather than marked by position — an agent's option list is
+    reordered by the next rewrite of the plan, and "B" is not what was decided. */
+function answerSending(a) {
+  const said = a.choice >= 0 ? a.options[a.choice] : "";
+  return `<li><span class="rv-sending-where">${esc(a.label || "The plan")}</span>
+    <span class="rv-sending-q">${esc(a.ask.length > 160 ? `${a.ask.slice(0, 160)}…` : a.ask)}</span>
+    ${said ? `<span class="rv-sending-t"><strong>${esc(said)}</strong></span>` : ""}
+    ${a.text ? `<span class="rv-sending-t">${esc(a.text)}</span>` : ""}
+    ${!said && !a.text ? '<span class="rv-sending-t">— nothing —</span>' : ""}</li>`;
+}
+
 function mailForm(m, f) {
   const b = m.byId.get(f.id) || {};
   const n = f.notes.length;
+  const a = f.answers.length;
+  // Three shapes of the same form, because what it is ABOUT to write differs and the
+  // sentence above the button is the last thing between a reading and a permanent record.
+  const title = n && a ? "Send this review" : a ? "Send these answers"
+    : n ? "Send this review" : "Send an agent to this bead";
+  const what = [n ? `${n} note${n === 1 ? "" : "s"}` : "",
+    a ? `${a} answer${a === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
   return `
-    <h3 class="pane-title">${n ? "Send this review" : "Send an agent to this bead"}</h3>
+    <h3 class="pane-title">${esc(title)}</h3>
     <div class="pane-id"><span class="mono">${esc(f.id)}</span> ${esc(b.title || "")}</div>
-    ${n ? `<p class="form-hint">Two things happen when you press Send, in this order:
-      the ${esc(n)} note${n === 1 ? "" : "s"} below ${n === 1 ? "is" : "are"} recorded on
-      ${esc(f.id)} as one comment, each quoting the passage it is about — so
-      ${n === 1 ? "it stays" : "they stay"} on the plan and in its decision record — and
-      then this mail wakes the agent. Editing the message changes the covering letter,
-      not what is recorded.</p>
+    ${n || a ? `<p class="form-hint">Two things happen when you press Send, in this order:
+      the ${esc(what)} below ${n + a === 1 ? "is" : "are"} recorded on
+      ${esc(f.id)} as ${n && a ? "two comments" : "one comment"}, each carrying the
+      ${n && a ? "passage or the question" : n ? "passage" : "question and the options"}
+      it is about — so ${n + a === 1 ? "it stays" : "they stay"} on the plan and in its
+      decision record — and then this mail wakes the agent. Editing the message changes
+      the covering letter, not what is recorded.</p>
       <ul class="rv-sending">${f.notes.map((x) => `<li><span class="rv-sending-where">${
   esc(x.label || "The plan")}</span>${x.quote ? `<span class="rv-sending-q">“${
   esc(x.quote.length > 120 ? `${x.quote.slice(0, 120)}…` : x.quote)}”</span>` : ""}
-        <span class="rv-sending-t">${esc(x.text)}</span></li>`).join("")}</ul>`
+        <span class="rv-sending-t">${esc(x.text)}</span></li>`).join("")}
+        ${f.answers.map(answerSending).join("")}</ul>`
     : `<p class="form-hint">Mail wakes the agent it is addressed to. Say what you want
       drafted or changed; the bead id travels with it, so it can write the plan onto the
       bead and you will see it here on the next read.</p>`}
@@ -3367,11 +3406,39 @@ async function sendFromPane(f) {
   if (!to || !subject || !message) return void formFails("To, subject and message are all required.");
   f.busy = true; f.err = ""; f.msg = "Sending…";
   paintForm();
-  // The review half of the send, and it goes FIRST on purpose (gc-ljj). The record is
-  // what makes the notes visible on the plan afterwards and what the agent can go back
-  // to; the mail is the nudge that wakes it. A mail that went out about notes nobody
-  // recorded is the pair the wrong way round — the agent would be asked to look at a
-  // plan that says nothing about what it is being asked to look at.
+  // The answers, first of the three (gc-cgp). They are the most consequential thing in
+  // the pass — an answer is a decision, and the agent is about to act on it — so they are
+  // recorded before anything else can fail, and they are recorded whether or not the
+  // review beside them lands. Same bargain as the notes below: it says what it wrote and
+  // never offers to write it twice.
+  if (f.answers.length && !f.answered) {
+    let j = null;
+    try {
+      const r = await fetch("/api/plan-answer", { method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rig: f.rig, id: f.id, answers: f.answers.map((a) => ({
+          field: a.field, question: a.ask, options: a.options, choice: a.choice,
+          recommended: a.rec, text: a.text })) }) });
+      j = await r.json();
+    } catch (e) {
+      f.busy = false;
+      return void formFails(`The console could not reach the server — ${e.message}. `
+        + "Nothing was recorded and nothing was sent — your answers are still here.");
+    }
+    if (!j || !j.ok) {
+      f.busy = false;
+      return void formFails(`${(j && j.error) || "The answers could not be recorded."} `
+        + "Nothing was sent — your answers are still here.");
+    }
+    f.answered = true;
+    state.answers.hold = {};
+    load(true);
+  }
+  // The review half of the send, and it goes BEFORE THE MAIL on purpose (gc-ljj). The
+  // record is what makes the notes visible on the plan afterwards and what the agent can
+  // go back to; the mail is the nudge that wakes it. A mail that went out about notes
+  // nobody recorded is the pair the wrong way round — the agent would be asked to look at
+  // a plan that says nothing about what it is being asked to look at.
   if (f.notes.length && !f.recorded) {
     let j = null;
     try {
@@ -3404,17 +3471,23 @@ async function sendFromPane(f) {
         message: `${message}\n\n— from the Gas Town console, about ${f.rig} ${f.id}` }) });
     const j = await r.json();
     f.busy = false;
+    // What is already on the bead, said in both failure and success — the two records are
+    // separate writes and either can have landed while the mail did not.
+    const kept = [f.recorded ? `${f.notes.length} note${f.notes.length === 1 ? "" : "s"}` : "",
+      f.answered ? `${f.answers.length} answer${f.answers.length === 1 ? "" : "s"}` : ""]
+      .filter(Boolean).join(" and ");
+    const are = (f.recorded ? f.notes.length : 0) + (f.answered ? f.answers.length : 0) > 1
+      ? "are" : "is";
     if (!j.ok) {
       return void formFails(`${j.error || "The send failed and said nothing about why."}${
-        f.recorded ? ` Your ${f.notes.length} note${f.notes.length === 1 ? " is" : "s are"} `
-          + `recorded on ${f.id} and will not be written again — this is only the mail that `
-          + `did not go, so nobody has been woken about ${f.notes.length === 1 ? "it" : "them"} `
+        kept ? ` Your ${kept} ${are} recorded on ${f.id} and will not be written again — `
+          + "this is only the mail that did not go, so nobody has been woken about it "
           + "yet." : ""}`);
     }
     const h = formHost();
     h.say(`Sent to ${to}. It will wake and read ${f.id}.`
-      + (f.recorded ? ` The ${f.notes.length} note${f.notes.length === 1 ? " is" : "s are"} `
-        + "recorded on the bead, each with the passage it is about." : ""), false);
+      + (kept ? ` The ${kept} ${are} recorded on the bead, each with the passage or the `
+        + "question it is about." : ""), false);
     state.form = null;
     h.repaint();
     load(true);
@@ -4804,7 +4877,10 @@ function planRow(m, b) {
 
 function plansIndexHtml(m, shown, all, hid) {
   const hidden = plansHiddenNote(hid);
-  const head = `<div class="plans-index-head">
+  // Above the index, which on a phone means above everything on the tab (gc-cgp). It is
+  // the one list here that is not about plans at all — it is about decisions waiting on
+  // the operator, which is the thing he opens this console to clear.
+  const head = qWaitingHtml() + `<div class="plans-index-head">
     <h2 class="section-head">Plans <span class="muted">${
   shown.length === all.length ? all.length : `${shown.length} of ${all.length}`}</span></h2>
     <p class="plans-index-note muted">Beads carrying a proposed plan or acceptance
@@ -4884,6 +4960,11 @@ function plansProseNodes() {
         : planProse(p[k], k),
     ]));
   }
+  // Answers to questions the plan has since stopped asking (gc-cgp). Last, under the
+  // whole document, like a review's unplaced notes and for the same reason: nothing is
+  // ever re-anchored by guessing, and a decision whose question was rewritten is still a
+  // decision that was taken.
+  if (!state.planRaw) frag.append(qStaleNodes() || document.createDocumentFragment());
   return frag;
 }
 
@@ -5058,20 +5139,35 @@ function paintPlansDoc(m) {
   // A review control is keyed by what it is FOR rather than by where it sits (gc-ljj):
   // the "comment on this" buttons are numbered by block, and a note's controls by the
   // note's own id, so neither moves when a diagram finishes drawing above them.
+  // A question's controls are keyed by the question and the option (gc-cgp), for the
+  // reason above it: the cards are rebuilt whenever anything on this tab repaints, and a
+  // key made of a position would move the moment a diagram above them finished drawing.
   const was = d && (d.form ? `f:${d.form}` : d.mmd ? `m:${d.mmd}`
-    : d.rvact ? `v:${d.rvact}:${d.rv || ""}` : d.pre ? `p:${d.pre}` : d.planRaw ? "r:1" : "");
-  // The one element on this tab whose CURSOR matters as well as its focus. The 8s poll
-  // is held off while a note is being written (see renderPlans), but a diagram settling
-  // or the theme toggle can still redraw the document under it — and coming back to the
-  // start of what you have typed is the same bug as coming back to an empty box.
+    : d.rvact ? `v:${d.rvact}:${d.rv || ""}`
+      : d.qact ? `q:${d.qact}:${d.q || ""}:${d.qi || ""}`
+        : d.pre ? `p:${d.pre}` : d.planRaw ? "r:1" : "");
+  // The two kinds of box on this tab whose CURSOR matters as well as their focus: the
+  // review's note, and an answer to an open question. The 8s poll is held off while
+  // either is being written in (see renderPlans), but a diagram settling or the theme
+  // toggle can still redraw the document under one — and coming back to the start of what
+  // you have typed is the same bug as coming back to an empty box. The answer box is
+  // found again by its QUESTION rather than by its id, because the ids are handed out in
+  // document order and a question that gained a card above it would take somebody else's.
   const at = document.activeElement;
-  const caret = at && at.id === "rv-draft" ? [at.selectionStart, at.selectionEnd] : null;
+  const typing = at && (at.id === "rv-draft" || (at.dataset && at.dataset.qact === "typing"));
+  const caret = typing
+    ? { sel: at.id === "rv-draft" ? "#rv-draft" : `#plans-doc .q-text[data-q="${cssq(at.dataset.q)}"]`,
+      at: [at.selectionStart, at.selectionEnd] } : null;
+  qResetIds();
   el.innerHTML = plansDocHtml(m || backlogModel("all"));
   $("#plans-prose")?.append(plansProseNodes());
   // After the plan is in the document and before the scrollable blocks are keyed: the
   // notes and the marks are part of what a reader scrolls through, and a note's own
   // quote box is one of the blocks that has to be findable again.
   paintReview();
+  // The answer boxes get their text as a property rather than as markup, for the reason
+  // the review's draft box does — see paintQuestionBoxes.
+  paintQuestionBoxes();
   $$("#plans-doc .pl-pre, #plans-doc .pl-tw, #plans-doc .pl-mmd-box, #plans-doc .rv-quote")
     .forEach((n, i) => { n.dataset.pre = String(i); });
   PL_DRAWN = key;
@@ -5080,25 +5176,30 @@ function paintPlansDoc(m) {
   // has nothing to scroll to and the two cannot argue.
   planReanchor(held);
   if (caret) {
-    const box = $("#rv-draft");
+    const box = $(caret.sel);
     if (box) {
       // Through restore() like every other put-it-back on this page (gc-tf5): the box has
       // not moved and nobody asked to go to it, so the repaint may not scroll to it — but
       // the CURSOR has to come back too, or a diagram settling mid-sentence would drop the
       // writer at the start of what they have already typed.
       restore(box);
-      box.setSelectionRange(caret[0], caret[1]);
+      box.setSelectionRange(caret.at[0], caret.at[1]);
+      qGo();
       return;
     }
   }
   if (was) {
     restore($$("#plans-doc [data-form], #plans-doc [data-mmd], #plans-doc [data-rvact], "
-      + "#plans-doc [data-pre], #plans-doc [data-plan-raw]")
+      + "#plans-doc [data-qact], #plans-doc [data-pre], #plans-doc [data-plan-raw]")
       .find((n) => (n.dataset.form ? `f:${n.dataset.form}`
         : n.dataset.mmd ? `m:${n.dataset.mmd}`
           : n.dataset.rvact ? `v:${n.dataset.rvact}:${n.dataset.rv || ""}`
-            : n.dataset.pre ? `p:${n.dataset.pre}` : "r:1") === was));
+            : n.dataset.qact ? `q:${n.dataset.qact}:${n.dataset.q || ""}:${n.dataset.qi || ""}`
+              : n.dataset.pre ? `p:${n.dataset.pre}` : "r:1") === was));
   }
+  // Last, because it is the one thing here that is allowed to MOVE the page: somebody
+  // pressed a row in the cross-plan list asking to be taken to this question.
+  qGo();
 }
 
 function renderPlans() {
@@ -5117,12 +5218,20 @@ function renderPlans() {
   const idx = $("#plans-index");
   const d = document.activeElement && document.activeElement.dataset;
   const want = d && d.plan ? key2(d.rig, d.plan) : "";
+  // The waiting list's rows are rebuilt by the same poll and keyed by the question they
+  // are about, for the reason every other key on this tab is not a position: a question
+  // answered elsewhere leaves the list and everything under it moves up one.
+  const wantQ = d && d.qjump ? `${d.qrig}/${d.qid}${d.qjump}` : "";
   const top = idx.scrollTop;
   idx.innerHTML = plansIndexHtml(m, shown, all, hid);
   idx.scrollTop = top;
   if (want) {
     restore($$("#plans-index [data-plan]")
       .find((n) => key2(n.dataset.rig, n.dataset.plan) === want));
+  }
+  if (wantQ) {
+    restore($$("#plans-index [data-qjump]")
+      .find((n) => `${n.dataset.qrig}/${n.dataset.qid}${n.dataset.qjump}` === wantQ));
   }
 
   const mine = state.form && state.form.host === "plans";
@@ -5146,7 +5255,10 @@ function renderPlans() {
   // Board's pane, and for the same reason: rebuilding a <textarea> under somebody
   // discards what they typed. It is the shorter freeze of the two — a note is a
   // sentence — and every explicit act below repaints on its own way through.
-  if (!rvState().draft) paintPlansDoc(m);
+  // An answer box is the same case (gc-cgp) with one difference: there is one under every
+  // question rather than one on the page, so the freeze is keyed on somebody actually
+  // being IN one rather than on a box existing.
+  if (!rvState().draft && !qTyping()) paintPlansDoc(m);
   paintSelBar();
   paintPlanHistory();
   if (!mine) $("#plans-form").innerHTML = "";
@@ -5202,13 +5314,14 @@ function selectPlan(rig, id) {
   // hand is unsent writing about THIS plan, and picking another row in the index is one
   // stray press away at all times — so it says so rather than quietly emptying the pass.
   const rv = rvState();
-  if (state.plan && key2(rig, id) !== planKey() && (rv.draft || rv.notes.length)) {
+  const held = qInHand().length;
+  if (state.plan && key2(rig, id) !== planKey() && (rv.draft || rv.notes.length || held)) {
+    const what = [rv.notes.length ? `${rv.notes.length} note${rv.notes.length === 1 ? "" : "s"}`
+      : "", held ? `${held} answer${held === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
     return void rvSays(rv.draft
       ? "Keep or cancel the note you are writing before opening another plan."
-      : `${rv.notes.length} note${rv.notes.length === 1 ? " on" : "s on"} ${state.plan.id} `
-        + `${rv.notes.length === 1 ? "has" : "have"} not been sent — send `
-        + `${rv.notes.length === 1 ? "it" : "them"}, or discard `
-        + `${rv.notes.length === 1 ? "it" : "them"}, before opening another plan.`,
+      : `${what} on ${state.plan.id} ${rv.notes.length + held === 1 ? "has" : "have"} not `
+        + "been sent — send or discard before opening another plan.",
     true);
   }
   state.planNote = "";
@@ -5221,6 +5334,9 @@ function selectPlan(rig, id) {
   // it down. Markup MODE survives, because it is a property of the reader — somebody
   // reviewing a plan is usually about to review the next one.
   state.review = { on: state.review.on, notes: [], draft: null, sel: null, seq: 0 };
+  // The same rule for answers: they belong to the plan whose questions they answer. The
+  // jump survives, because it is what asked for this plan in the first place.
+  state.answers = { hold: {}, jump: qState().jump };
   state.planLanded = backlogLanded();
   renderPlans();
   planToTop();
@@ -5665,16 +5781,24 @@ function paintReview() {
 function reviewBar() {
   const rv = rvState();
   const n = rv.notes.length;
+  // Answers ride the same line and the same Send (gc-cgp). They are two ways of saying
+  // something about one plan in one sitting — a note against a paragraph and a decision on
+  // a question it asks — and two Send buttons would mean two mails waking the same agent
+  // twice about the same reading. What is in hand is counted separately, because "3 notes"
+  // and "3 answers" are different promises about what is about to be recorded.
+  const a = qInHand().length;
+  const held = [n ? `${n} note${n === 1 ? "" : "s"}` : "",
+    a ? `${a} answer${a === 1 ? "" : "s"}` : ""].filter(Boolean);
   return `<div class="plan-review">
     <button type="button" class="chip ${rv.on ? "is-active" : ""}"
       data-rvact="mode" aria-pressed="${rv.on}">Mark up</button>
     <span class="plan-review-note">${rv.on
     ? "Select a passage, or use the button under any block. "
     : "Turn this on to comment on a block; selecting a passage works either way. "}${
-  n ? `${n} note${n === 1 ? "" : "s"} in hand — not saved until you send them.`
-    : "Nothing marked yet."}</span>
-    ${n ? `<button type="button" class="btn small go" data-rvact="send">Send
-      ${esc(n)} note${n === 1 ? "" : "s"}</button>
+  held.length ? `${esc(held.join(" and "))} in hand — not saved until you send.`
+    : "Nothing marked or answered yet."}</span>
+    ${held.length ? `<button type="button" class="btn small go" data-rvact="send">Send
+      ${esc(held.join(" and "))}</button>
       <button type="button" class="btn small" data-rvact="clear">Discard all</button>` : ""}
   </div>`;
 }
@@ -5775,10 +5899,16 @@ function rvSays(msg, bad) {
     in front of you. */
 function rvClear() {
   const rv = rvState();
-  const n = rv.notes.length;
+  const parts = [];
+  if (rv.notes.length) parts.push(`${rv.notes.length} note${rv.notes.length === 1 ? "" : "s"}`);
+  const a = qInHand().length;
+  if (a) parts.push(`${a} answer${a === 1 ? "" : "s"}`);
   rv.notes = [];
   rv.draft = null;
-  rvSays(`${n} note${n === 1 ? "" : "s"} discarded. Nothing was sent and nothing was `
+  // One button, both kinds — it sits under one count and says both numbers, so pressing
+  // it is a decision made with the whole of what is in hand in front of you.
+  qState().hold = {};
+  rvSays(`${parts.join(" and ") || "Nothing"} discarded. Nothing was sent and nothing was `
     + "written to the bead.", false);
 }
 
@@ -5788,15 +5918,717 @@ function rvClear() {
     before it goes. The quotes are what both of them are for. */
 function rvMessage(b) {
   const notes = rvState().notes;
-  const out = [`I have read the plan on ${b.id} in the Gas Town console and left `
-    + `${notes.length} note${notes.length === 1 ? "" : "s"} on it. Each one quotes the `
-    + "passage it is about. The same notes are recorded on the bead's comments.", ""];
+  const said = qInHand();
+  const what = [notes.length ? `left ${notes.length} note${notes.length === 1 ? "" : "s"} `
+    + "on it, each quoting the passage it is about" : "",
+  said.length ? `answered ${said.length} of its open question${said.length === 1 ? "" : "s"}`
+    : ""].filter(Boolean).join(" and ");
+  const out = [`I have read the plan on ${b.id} in the Gas Town console and ${what}. The `
+    + "same notes and answers are recorded on the bead's comments.", ""];
   notes.forEach((n, i) => {
     out.push(`[${i + 1}] ${n.label || "The plan"}`);
     if (n.quote) out.push(...n.quote.split("\n").map((l) => `> ${l}`));
     out.push(n.text, "");
   });
+  // The answers after the notes, and in the record's own shape (gc-cgp) — the question,
+  // every option that was on the table with the one taken marked, and what he wrote. An
+  // agent that reads only the choice cannot tell a considered "B" from the only option
+  // that was ever offered.
+  if (said.length) {
+    out.push(`ANSWERS — ${said.length} question${said.length === 1 ? "" : "s"}:`, "");
+    out.push(...qMessageLines(said));
+  }
   return out.join("\n").trim();
+}
+
+/* ---- the questions a plan asks, made answerable (gc-cgp) ----
+
+   The operator, who does most of his upfront work on this tab: "is it possible to have
+   specific question as the typical agent formula where its multiple choice and open text
+   open. So if a plan has open questions there is an open questions section somewhere in
+   the plan tab. i like when agents recommend options in there multi choice as well."
+
+   THE GAP ALREADY EXISTS IN EVERY PLAN. Agents write open questions constantly and they
+   write them as prose, so they sit. A real plan had four of them, all genuinely his, all
+   unanswerable without composing a message that re-described which one it was about — and
+   nothing anywhere said that anything was waiting on him. Meanwhile the same interaction
+   works well in chat: a question, two to four options, a recommendation and a way to say
+   "none of those". This tab should not be worse than a chat window at the one thing the
+   tab is for.
+
+   FIVE THINGS ARE DECISIONS RATHER THAN IMPLEMENTATION.
+
+   A QUESTION IS A MARKDOWN CONSTRUCT, NOT A FIELD. It has to survive being read as plain
+   text in a terminal, and it has to be writable by an agent with the tools an agent
+   already has — `bd update --design`, markdown, no new verb. So it is a ```question
+   FENCE, exactly the way a diagram is a ```mermaid fence (gc-8v0): a fenced block is
+   still a fenced block to anything that does not know about this, which is the whole
+   property that makes it safe to add. The recognition is a pass over blocks the parser
+   already produced (qBlocks below), not a branch inside planBlocks — which is what lets
+   the same recognition run over a snippet from a plan nobody has open, for the cross-plan
+   list, with no second parser anywhere and none at all on the server (questions.py).
+
+   AND THE TOWN'S EXISTING SPELLING WORKS TOO, which is the bead's first acceptance
+   criterion and the reason it names a plan that already exists. Under a heading that says
+   OPEN QUESTIONS, a numbered item or a `Q1`-style paragraph is a question. It has no
+   options and no recommendation, so it gets the open text box and nothing else — which is
+   the honest rendering of what was actually written, and it is answerable, which is the
+   whole point. Same bargain PL_CAPS makes for headings: an existing plan does not get
+   worse the day a format arrives.
+
+   A RECOMMENDATION IS FIRST-CLASS AND IS NOT A DEFAULT. He asked for this specifically:
+   an agent that has done the reading should say which option it would take and why. So
+   the recommended option is marked, its reasoning is printed under the options in words,
+   and NOTHING IS PRESELECTED. A preselected recommendation is an agent choosing and a
+   human confirming, which is the opposite of what this is for.
+
+   OPEN TEXT IS ALWAYS THERE, under every question, whether it offers options or not. Half
+   his best answers are "none of these, here is a third thing" — and on the plan this bead
+   cites, the third thing was better than all three options offered. A UI that made him
+   pick one of them would have lost it.
+
+   AN ANSWER IS A DECISION, so it goes where decisions already live: one `bd` comment per
+   pass (answers.py), which lands in gc-tmj's list under the plan for free and cannot be
+   destroyed by an agent rewriting the field the question was asked in. It carries the
+   question, every option that was offered and the one taken — because the thing somebody
+   needs six weeks later is not what he said, it is what else was on the table. Nothing is
+   held anywhere until Send, and the page says so rather than implying an autosave that
+   does not exist, exactly as a review does (gc-ljj).
+
+   THE ANCHOR IS THE QUESTION'S OWN TEXT. gc-ljj settled this for a marked passage and the
+   reasoning is identical: plans are rewritten constantly, so "question 3" is wrong by
+   Tuesday. An answer therefore carries the question verbatim and is matched back by it,
+   with the two honest outcomes drawn differently — answered in place, or an answer to a
+   question this plan no longer asks, shown with the wording it was given.
+
+   SAFETY. A question, its options and its recommendation are all written by an AGENT and
+   they land on a page that can dispatch work. They are built as DOM nodes through pel()
+   like the plan around them — see the note on PL_ATTRS for why the options are buttons
+   and not a radio group. The one place a question's text is interpolated into markup
+   instead is the cross-plan list in the index, which is chrome like every other list on
+   this page and is `esc()`ed like every other value in one. */
+
+/* The same bounds answers.py enforces, restated so a box can say "that is too long" while
+   it is being typed rather than after it is sent. The server is the authority — these are
+   courtesy, and a mismatch shows up as a refusal, never as a silent truncation. */
+const Q_TEXT_MAX = 4000;
+const Q_MAX_ANSWERS = 20;
+/** The fence's info string, and the heading this town already writes. Both are LOCATIONS
+    rather than the format: what the block says is decided below, in one place. */
+const Q_LANG = "question";
+/* Leading punctuation is skipped because agents decorate their own headings — `===
+   OPEN QUESTIONS — YOURS` is a real line from a real plan, and so is a bare `OPEN
+   QUESTIONS`. The trailing text is not read at all: everything after the two words is
+   the author's own gloss on the section. */
+const Q_HEAD = /^[\s=#*_>-]*open questions\b/i;
+/** A question written as prose: `Q1`, `Q2.`, `Q3)` at the start of what it asks. */
+const Q_MARK = /\bQ(\d{1,3})[.):]?\s+/g;
+const Q_BULLET = /^\s*[-*+•·]\s+(.*)$/;
+/** `recommend: 2 — because…`, in the spellings an agent actually writes. */
+const Q_REC = /^\s*[-*]?\s*recommend(?:s|ed|ation)?\s*[:\-—]\s*(.*)$/i;
+/** Whitespace flattened — the one spelling of "is this the same question", used when a
+    question is keyed, when an answer is matched back to one, and nowhere else. */
+const qFlat = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+/** A question's identity: which field it was asked in, and what it asks. Not its position
+    — see the header. The separator is a character no plan can contain. */
+const qKey = (field, ask) => `${field || ""}\u0001${qFlat(ask)}`;
+const qState = () => state.answers;
+
+/* ---- reading a question ---- */
+
+/** One ```question fence's body -> {ask, options, rec} or null if there is no question in
+    it. Deliberately forgiving about everything except the shape of an option: a fence
+    that says nothing recognisable is drawn as the code block it always was, which is the
+    safe default and the one an older console shows. */
+function qFence(text) {
+  const ask = [];
+  const options = [];
+  let rec = null;
+  for (const raw of String(text || "").split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const r = line.match(Q_REC);
+    if (r) { rec = { raw: r[1].trim() }; continue; }
+    const b = line.match(Q_BULLET);
+    if (b) { options.push(b[1].trim()); continue; }
+    if (rec) { rec.raw = `${rec.raw} ${line}`.trim(); continue; }
+    if (options.length) continue;      // stray prose after the options; not a fourth rule
+    ask.push(line.replace(/^Q\s*\d*\s*[:.)-]?\s*/i, ""));
+  }
+  const question = ask.join(" ").trim();
+  if (!question) return null;
+  return { ask: question, options, rec: qRecOf(rec && rec.raw, options) };
+}
+
+/** What `recommend:` names, and why. Three spellings resolve to an option — its number,
+    its letter, or its own words — and anything else is still SHOWN, as the agent's
+    reasoning with no option marked. An unresolvable recommendation must never mark the
+    wrong option: the whole value of the feature is that the operator trusts what it
+    says, and a recommendation pointing at the wrong line is worse than none. */
+function qRecOf(raw, options) {
+  const text = String(raw || "").trim();
+  if (!text) return null;
+  const cut = text.match(/^(.*?)\s+[—–-]\s+(.*)$/s);
+  const head = qFlat(cut ? cut[1] : text);
+  const why = cut ? cut[2].trim() : "";
+  let i = -1;
+  const n = head.match(/^(\d{1,2})[.):]?$/);
+  const letter = head.match(/^([A-Za-z])[.):]?$/);
+  if (n) i = Number(n[1]) - 1;
+  else if (letter) i = letter[1].toUpperCase().charCodeAt(0) - 65;
+  else {
+    const want = head.toLowerCase().replace(/[.,;:]+$/, "");
+    i = options.findIndex((o) => {
+      const flat = qFlat(o).toLowerCase();
+      return flat === want || flat.startsWith(want) || want.startsWith(flat);
+    });
+  }
+  if (i < 0 || i >= options.length) return { i: -1, why: text };
+  return { i, why };
+}
+
+/** One list item under an OPEN QUESTIONS heading -> a question. A nested list inside the
+    item is its options: that is what a plan writing "1. Do we A or B?" with two bullets
+    under it means, and reading it any other way would throw the options away. */
+function qItem(blocks) {
+  const head = (blocks || []).find((b) => b && (b.t === "p" || b.t === "lead"));
+  if (!head) return null;
+  const ask = (head.t === "lead" ? `${head.text} ${head.aside}` : head.text).trim();
+  if (!ask) return null;
+  const list = (blocks || []).find((b) => b && b.t === "list");
+  const options = list ? list.items.map((it) => {
+    const p = (it.blocks || []).find((x) => x && (x.t === "p" || x.t === "lead"));
+    return p ? (p.t === "lead" ? `${p.text} ${p.aside}` : p.text).trim() : "";
+  }).filter(Boolean) : [];
+  return { ask, options, rec: null };
+}
+
+/** A `Q1 … Q2 … Q3 …` paragraph, split back into the questions it ran together. The
+    renderer reflows hard-wrapped prose on purpose (see planBlocks), so four questions
+    typed on four lines arrive here as one paragraph — and a split has to be safe, because
+    "see Q2 below" in the middle of a sentence is not a new question. So it splits only on
+    an ASCENDING run starting at the front: the paragraph has to begin with a marker, and
+    each following one has to be the next number. Anything else is left as one question,
+    which is at worst a card with two questions in it rather than a card that cut somebody's
+    sentence in half. */
+function qSplit(text) {
+  const marks = [];
+  Q_MARK.lastIndex = 0;
+  for (let m = Q_MARK.exec(text); m; m = Q_MARK.exec(text)) marks.push([m.index, Number(m[1])]);
+  if (!marks.length || marks[0][0] !== 0) return [text];
+  const keep = [marks[0]];
+  for (const m of marks.slice(1)) {
+    if (m[1] === keep[keep.length - 1][1] + 1) keep.push(m);
+  }
+  if (keep.length < 2) return [text];
+  return keep.map(([at], i) => text.slice(at, i + 1 < keep.length ? keep[i + 1][0] : undefined)
+    .replace(Q_MARK, "").trim()).filter(Boolean);
+}
+
+/** Every question in one block of a plan, as blocks. Returns null when the block is not a
+    question, which is almost always — this runs over every block of every field. */
+function qOne(b, field) {
+  if (!b || b.t !== "pre" || b.lang !== Q_LANG) return null;
+  const q = qFence(b.text);
+  return q ? [{ t: "question", field: field || "", ...q, src: b.text }] : null;
+}
+
+/** The recognition pass. Fences anywhere, the OPEN QUESTIONS section at the top level of
+    a field — a section is a section of the document, and one nested inside a list item is
+    not a thing plans write.
+
+    It rebuilds only what it changes: a field with no questions in it comes back as the
+    same array of the same objects, so the common case costs one walk and no allocation
+    the renderer would then have to draw twice. */
+function qBlocks(blocks, field) {
+  let out = null;
+  const put = (i, nodes) => {
+    if (!out) out = blocks.slice();
+    out.splice(i + (out.length - blocks.length), 1, ...nodes);
+  };
+  // Fences first, and recursively: an agent indenting a question fence under a list item
+  // still wrote a question, and refusing it there would be a rule nobody could guess.
+  const deep = (list) => list.map((b) => {
+    const q = qOne(b, field);
+    if (q) return q[0];
+    if (!b) return b;
+    if (b.t === "quote") return { ...b, blocks: deep(b.blocks) };
+    if (b.t === "list") {
+      return { ...b, items: b.items.map((it) => ({ ...it, blocks: deep(it.blocks) })) };
+    }
+    return b;
+  });
+  const rooted = deep(blocks);
+  if (rooted.some((b, i) => b !== blocks[i])) out = rooted;
+  const src = out || blocks;
+
+  // Then the section. Everything from an OPEN QUESTIONS heading to the next heading of
+  // any level: a question is under a heading, and the heading after it starts something
+  // else. The end is found here rather than by whoever cut the snippet out, which is what
+  // lets questions.py hand over a generous slice and still get the right answer.
+  let inside = false;
+  for (let i = 0; i < src.length; i += 1) {
+    const b = src[i];
+    if (b && b.t === "h") { inside = Q_HEAD.test(b.text); continue; }
+    // A PARAGRAPH can open the section too, and this is not a nicety — it is the
+    // difference between working on real plans and not. `OPEN QUESTIONS — these change
+    // the shape, so answer before building:` is a real line, and it is not a caps heading
+    // by this renderer's own rule (it has lowercase in it), so it arrives here as prose.
+    // The heading rule is right and this is the other half of it: what OPENS the section
+    // is the words, and what CLOSES it is the next heading.
+    if (b && b.t === "p" && Q_HEAD.test(b.text)) { inside = true; continue; }
+    if (!inside || !b) continue;
+    if (b.t === "list") {
+      const qs = b.items.map((it) => qItem(it.blocks)).filter(Boolean);
+      if (qs.length === b.items.length && qs.length) {
+        put(i, qs.map((q) => ({ t: "question", field: field || "", ...q })));
+      }
+      continue;
+    }
+    if (b.t === "p") {
+      const parts = qSplit(b.text);
+      // A paragraph is a question if it is written as one — marked `Q1`, or asking
+      // something. A section's own preamble is neither and stays prose.
+      const asks = parts.length > 1 || /^Q\s*\d/i.test(b.text) || /\?\s*$/.test(b.text);
+      if (asks) {
+        put(i, parts.map((ask) => ({ t: "question", field: field || "", ask,
+          options: [], rec: null })));
+      }
+    }
+  }
+  return out || blocks;
+}
+
+/** Every question in one field, flat. Cached on the text because the cross-plan list
+    re-reads the same snippets on every 8s poll and a plan is rewritten, not accumulated
+    — so this only ever holds a handful of versions of a handful of fields. */
+const Q_PARSED = new Map();
+
+function qFrom(text, field) {
+  const k = `${field || ""}\u0001${text}`;
+  if (Q_PARSED.has(k)) return Q_PARSED.get(k);
+  const out = [];
+  const walk = (list) => list.forEach((b) => {
+    if (!b) return;
+    if (b.t === "question") out.push(b);
+    else if (b.t === "list") b.items.forEach((it) => walk(it.blocks));
+    else if (b.t === "quote") walk(b.blocks);
+  });
+  walk(qBlocks(planBlocks(text), field));
+  if (Q_PARSED.size > 60) Q_PARSED.clear();
+  Q_PARSED.set(k, out);
+  return out;
+}
+
+/* ---- what has been answered ---- */
+
+/** Every answer recorded against the plan on screen, newest first, keyed by the question
+    it answers. Two sources and neither is preferred: the `history` read has this plan's
+    whole comment record but only while it is leased, and the `questions` read has every
+    plan's answers but trimmed. Merging them means an answer shows up under its question
+    whichever one landed first — which on a phone, a beat after pressing Send, is the one
+    that matters. */
+function qRecorded() {
+  const out = new Map();
+  const add = (a, by, at) => {
+    const k = qFlat(a.question);
+    if (!k) return;
+    const row = { ...a, by, at };
+    const had = out.get(k);
+    if (!had) out.set(k, [row]);
+    else if (!had.some((x) => x.at === at && x.text === a.text)) had.push(row);
+  };
+  const h = planHistory();
+  if (h.state === "ok") {
+    for (const d of (h.entry.decisions || [])) {
+      for (const a of (d.answers || [])) add(a, d.by, d.at);
+    }
+  }
+  const p = panel("questions");
+  const b = ((p.data || {}).beads || []).find(
+    (e) => state.plan && e.rig === state.plan.rig && e.id === state.plan.id);
+  for (const a of ((b && b.answers) || [])) add(a, a.by, a.at);
+  for (const rows of out.values()) rows.sort((x, y) => String(y.at).localeCompare(String(x.at)));
+  return out;
+}
+
+/** The answers in hand, in the order the plan asks them. An entry with neither a choice
+    nor anything typed is not an answer and is not counted — the box being open is not a
+    decision. */
+function qInHand() {
+  return Object.values(qState().hold)
+    .filter((a) => a.choice >= 0 || (a.text || "").trim());
+}
+
+const qHeld = (key) => qState().hold[key] || null;
+
+/** The entry a press or a keystroke writes into, made on demand. Everything a question
+    needs to be RECORDED travels with it — the wording, the options, what was recommended
+    — because by the time Send is pressed the plan may have been rewritten under the
+    reader, and what the operator answered is what he was shown. */
+function qFor(b) {
+  const key = qKey(b.field, b.ask);
+  const had = qState().hold[key];
+  if (had) return had;
+  const made = { key, field: b.field || "", label: planLabel(b.field || ""), ask: b.ask,
+    options: b.options.slice(), rec: b.rec ? b.rec.why || "" : "", choice: -1, text: "" };
+  qState().hold[key] = made;
+  return made;
+}
+
+/** Drop an entry that has nothing in it, so an opened-and-abandoned box does not sit in
+    the count as an answer nobody gave. */
+function qTidy(key) {
+  const a = qState().hold[key];
+  if (a && a.choice < 0 && !(a.text || "").trim()) delete qState().hold[key];
+}
+
+/* ---- drawing a question ---- */
+
+/* Option letters, so an option can be referred to in words — "I'd take B" is how the
+   operator and the agents already talk about these, and a recommendation written as
+   `recommend: B` resolves against the same letters. */
+const Q_LETTERS = "ABCDEFGHIJKL";
+/* One id per textarea on the page, because a `<label for>` needs one and a question has
+   no id of its own by design. Reset on every paint of the document: these are only ever
+   used within one render and a counter that grew forever would be a leak in a page that
+   repaints every eight seconds. */
+let Q_SEQ = 0;
+const qResetIds = () => { Q_SEQ = 0; };
+
+/** One recorded answer, as it reads under the question afterwards. */
+function qSaidNode(a, stale) {
+  return pel("div", { class: `q-said${stale ? " is-stale" : ""}` }, [
+    pel("p", { class: "q-said-head" }, [
+      pel("span", { class: "q-said-who" }, [`${a.by || "unknown"} · ${ago(a.at)}`]),
+      a.chosen ? pel("span", { class: "q-said-pick" }, [a.chosen])
+        : pel("span", { class: "q-said-pick is-own" }, ["Answered in their own words"]),
+    ]),
+    stale ? pel("p", { class: "q-why" }, [
+      "This answers a question the plan no longer asks, so it is shown with the wording "
+        + "it was given. Nothing is moved to a question it might have meant.",
+    ]) : null,
+    stale ? pel("blockquote", { class: "rv-quote", tabindex: "0", role: "group",
+      "aria-label": "The question this answers" }, [a.question]) : null,
+    a.text ? pel("p", { class: "q-said-text" }, [a.text]) : null,
+    a.clipped ? pel("p", { class: "q-why" },
+      ["Longer than the console carries — read the rest in the decisions below."]) : null,
+  ]);
+}
+
+/** One question, as the card it is read and answered in. */
+function planQuestion(b) {
+  const key = qKey(b.field, b.ask);
+  const held = qHeld(key);
+  const said = (qRecorded().get(qFlat(b.ask)) || []);
+  Q_SEQ += 1;
+  const id = `q-text-${Q_SEQ}`;
+  const rec = b.rec;
+  const kids = [
+    pel("p", { class: "q-kind" }, [
+      pel("span", { class: "q-kind-tag" }, ["Open question"]),
+      said.length ? pel("span", { class: "q-kind-said" },
+        [`Answered ${ago(said[0].at)} by ${said[0].by || "unknown"}`]) : null,
+      held ? pel("span", { class: "q-kind-hold" }, ["Answered here — not sent yet"]) : null,
+    ]),
+    pel("p", { class: "q-ask" }, planInline(b.ask)),
+  ];
+  if (b.options.length) {
+    kids.push(pel("div", { class: "q-opts", role: "group",
+      "aria-label": "The options this question offers" },
+    b.options.map((opt, i) => pel("button", {
+      type: "button",
+      class: `q-opt${held && held.choice === i ? " is-on" : ""}${
+        rec && rec.i === i ? " is-rec" : ""}`,
+      "data-qact": "pick", "data-q": key, "data-qi": String(i),
+      "aria-pressed": String(!!held && held.choice === i),
+    }, [
+      pel("span", { class: "q-opt-mark", "aria-hidden": "true" },
+        [Q_LETTERS[i] || String(i + 1)]),
+      pel("span", { class: "q-opt-text" }, planInline(opt)),
+      rec && rec.i === i ? pel("span", { class: "q-opt-rec" }, ["Recommended"]) : null,
+    ]))));
+  }
+  if (rec && (rec.why || rec.i >= 0)) {
+    kids.push(pel("p", { class: "q-rec" }, [
+      pel("span", { class: "q-rec-tag" }, ["The agent recommends"]),
+      rec.i >= 0 ? pel("strong", {}, [`${Q_LETTERS[rec.i] || rec.i + 1}. `]) : null,
+      ...planInline(rec.i >= 0 ? (rec.why || b.options[rec.i] || "") : rec.why),
+    ]));
+  }
+  kids.push(
+    pel("label", { class: "field-name", for: id },
+      [b.options.length ? "Or answer in your own words" : "Your answer"]),
+    pel("p", { class: "field-hint", id: `${id}-hint` },
+      [b.options.length
+        ? "None of the options is required. A third answer is a perfectly good answer, "
+          + "and it travels to the agent with the question and the options above it."
+        : "It travels to the agent with the question above it, so it can be a sentence."]),
+    pel("textarea", { id, class: "q-text", rows: "3", "data-qact": "typing", "data-q": key,
+      "aria-describedby": `${id}-hint`, maxlength: String(Q_TEXT_MAX),
+      placeholder: "Neither — what I actually want is…" }, [held ? held.text : ""]),
+  );
+  if (held) {
+    kids.push(pel("div", { class: "q-acts" }, [
+      pel("button", { type: "button", class: "btn small", "data-qact": "drop",
+        "data-q": key }, ["Clear this answer"]),
+    ]));
+  }
+  for (const a of said) kids.push(qSaidNode(a, false));
+  return pel("div", { class: `q-card${held ? " is-held" : ""}${said.length ? " is-said" : ""}`,
+    "data-q": key, role: "group", "aria-label": "Open question" }, kids);
+}
+
+/** The recorded answers that no longer match anything the plan asks. Drawn at the end of
+    the document like a review's unplaced notes and for the same reason: an answer whose
+    question has been rewritten is not noise, it is the record of a decision, and silently
+    dropping it would be the console losing exactly what it was built to keep. */
+function qStaleNodes() {
+  const asked = new Set();
+  const p = (state.planData && state.planData.data) || {};
+  for (const [k] of PLAN_FIELDS) {
+    if (p[k]) for (const q of qFrom(p[k], k)) asked.add(qFlat(q.ask));
+  }
+  const loose = [];
+  for (const [k, rows] of qRecorded()) if (!asked.has(k)) loose.push(...rows);
+  if (!loose.length) return null;
+  return pel("section", { class: "q-loose" }, [
+    pel("h3", { class: "plan-sec-head" },
+      [`${loose.length} answer${loose.length === 1 ? "" : "s"} to question${
+        loose.length === 1 ? "" : "s"} this plan no longer asks`]),
+    ...loose.map((a) => qSaidNode(a, true)),
+  ]);
+}
+
+/** The values of every answer box, set as PROPERTIES after the document is in the page —
+    the same trick the review's draft box uses, and for the same reason: a repaint that
+    rebuilt a `<textarea>` from markup would come back with what was typed missing. */
+function paintQuestionBoxes() {
+  for (const box of $$('#plans-doc [data-qact="typing"]')) {
+    const a = qHeld(box.dataset.q);
+    box.value = a ? a.text : "";
+  }
+}
+
+/** Whether somebody is writing in an answer box. The document freezes against the 8s poll
+    while they are, exactly as it does for a review note — see renderPlans. */
+const qTyping = () => !!(document.activeElement
+  && document.activeElement.closest
+  && document.activeElement.closest('#plans-doc [data-qact="typing"]'));
+
+/* ---- answering ---- */
+
+/** Every press a question makes. One function for the same reason reviewClick is one:
+    they are one feature and the refusals between them have to agree. */
+function qClick(act, key, i) {
+  if (state.form) return void formInTheWay("plans");
+  // A half-written review note is writing too, and both of these are ways to lose it.
+  if (rvState().draft) {
+    return void rvSays("Keep or cancel the note you are writing first — one at a time.", true);
+  }
+  if (act === "typing") return;
+  if (act === "drop") {
+    delete qState().hold[key];
+    qSays("Answer cleared. Nothing was sent and nothing was written to the bead.", false);
+    return;
+  }
+  if (act !== "pick") return;
+  const b = qBlockFor(key);
+  if (!b) return;
+  const a = qFor(b);
+  const n = Number(i);
+  // Pressing the option already chosen takes the choice back off — a question this
+  // console has no answer to must be reachable from one it has, or a stray tap on a phone
+  // becomes a decision nobody can undo without clearing the whole card.
+  a.choice = a.choice === n ? -1 : n;
+  if (a.choice < 0 && !(a.text || "").trim()) delete qState().hold[key];
+  else if (qInHand().length > Q_MAX_ANSWERS) {
+    delete qState().hold[key];
+    return void qSays(`${Q_MAX_ANSWERS} answers is as many as the console sends in one `
+      + "pass — send these, then carry on.", true);
+  }
+  renderPlans();
+  // The button that was pressed has been rebuilt underneath the press. Focus goes back to
+  // the option itself rather than to <body>, which on a fourteen-kilobyte plan would drop
+  // a keyboard reader to the top of the document — and through restore(), because nobody
+  // asked to go anywhere and the card has not moved (gc-tf5).
+  restore($(`#plans-doc [data-qact="pick"][data-q="${cssq(key)}"][data-qi="${n}"]`));
+}
+
+/** The question a key belongs to, found again in the plan as it stands now. It is looked
+    up rather than remembered because the plan can be rewritten between two presses, and
+    an answer must be recorded against the question that is on screen. */
+function qBlockFor(key) {
+  const p = (state.planData && state.planData.data) || {};
+  for (const [k] of PLAN_FIELDS) {
+    if (!p[k]) continue;
+    const hit = qFrom(p[k], k).find((q) => qKey(q.field, q.ask) === key);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** A CSS attribute-selector value, quoted. Question keys are a plan's own words, so they
+    contain quotes, brackets and backslashes as a matter of course. */
+const cssq = (v) => String(v).replace(/["\\]/g, "\\$&");
+
+/** A line the questions say, in the same place a save, a refusal and a review speak from
+    — one place on this tab answers a press. */
+function qSays(msg, bad) {
+  state.planNote = msg;
+  state.planBad = !!bad;
+  state.planAt = "";
+  $("#plans-live").textContent = msg;
+  renderPlans();
+}
+
+/** Everything in hand, thrown away. Counted on the button that does it, so pressing it is
+    a decision made with the number in front of you. */
+function qClear() {
+  const n = qInHand().length;
+  qState().hold = {};
+  qSays(`${n} answer${n === 1 ? "" : "s"} discarded. Nothing was sent and nothing was `
+    + "written to the bead.", false);
+}
+
+/** The answers as they travel to the agent. Not answers.py's record format — that one is
+    the server's, is permanent, and is read back by history.py; this is a message a person
+    is about to read in a textarea and may edit before it goes. Both carry the question and
+    the options for the same reason: an answer without them is a word with no context. */
+function qMessageLines(rows) {
+  const out = [];
+  rows.forEach((a, i) => {
+    out.push(`[${i + 1}] ${a.label || "The plan"}`);
+    out.push(...a.ask.split("\n").map((l) => `? ${l}`));
+    a.options.forEach((o, n) => out.push(`${a.choice === n ? "[x]" : "[ ]"} ${o}`));
+    if (a.rec) out.push(`~ Recommended: ${a.rec}`);
+    if (a.text) out.push(a.text);
+    out.push("");
+  });
+  return out;
+}
+
+/* ---- one list of everything waiting on him ----
+
+   The other half of the bead, and the half he will use most: "he is often on a phone with
+   five minutes; a list of decisions he can clear in that time is worth more than any other
+   view here." So it is the FIRST thing on this tab — above the index, which on a phone
+   means above everything — and it costs nothing to open, because the scan behind it rides
+   the `questions` read rather than happening when somebody looks.
+
+   It is chrome and not the document, so it is `esc()`ed innerHTML like the index under it
+   and unlike the cards above (the seam gc-cmk drew). A question's text is one line in a
+   row here, exactly like a bead's title in the row beside it; a question's OPTIONS are not
+   drawn at all, because choosing is done where the plan is, with the plan around it. */
+
+/** Every unanswered question in town, newest plan first. Deduped on (plan, question): a
+    fence inside an OPEN QUESTIONS section is carried by both of that read's cuts, and the
+    same question twice in a list of what is waiting would be one decision that looks like
+    two. */
+function qWaiting() {
+  const p = panel("questions");
+  const d = p.data || {};
+  const rows = [];
+  const seen = new Set();
+  let unchecked = 0;
+  for (const b of (d.beads || [])) {
+    const answered = new Set((b.answers || []).map((a) => qFlat(a.question)));
+    if (!b.asked) unchecked += 1;
+    for (const s of (b.sources || [])) {
+      for (const q of qFrom(s.src, s.field)) {
+        const flat = qFlat(q.ask);
+        const k = `${b.rig}/${b.id}${flat}`;
+        if (!flat || seen.has(k) || answered.has(flat)) continue;
+        seen.add(k);
+        rows.push({ rig: b.rig, id: b.id, title: b.title, status: b.status,
+          assignee: b.assignee, ask: q.ask, options: q.options.length,
+          rec: !!(q.rec && q.rec.i >= 0), key: qKey(q.field, q.ask) });
+      }
+    }
+  }
+  return { rows, unchecked, skipped: d.skipped || 0, waiting: !!d.waiting,
+    loading: p.loading, error: p.error };
+}
+
+/* How many rows the list draws before it says how many more there are. A list of
+   decisions is only useful if it can be cleared, and a hundred of them is a backlog
+   rather than five minutes on a sofa. */
+const Q_WAIT_ROWS = 24;
+
+function qWaitingHtml() {
+  const w = qWaiting();
+  if (w.loading && !w.rows.length) return "";
+  // Nothing waiting is worth no section at all rather than an empty box on every plan the
+  // operator opens. An ERROR is not nothing and always gets one — "no questions" and "the
+  // read failed" must never look the same.
+  if (!w.rows.length && !w.error) return "";
+  const shown = w.rows.slice(0, Q_WAIT_ROWS);
+  const more = w.rows.length - shown.length;
+  const caveats = [
+    more ? `${more} more not drawn` : "",
+    w.unchecked ? `${w.unchecked} plan${w.unchecked === 1 ? " was" : "s were"} not checked `
+      + "for answers this pass" : "",
+    w.skipped ? `${w.skipped} older plan${w.skipped === 1 ? "" : "s"} not scanned` : "",
+  ].filter(Boolean);
+  return `<section class="q-waiting">
+    <h2 class="section-head">Waiting on you <span class="muted">${esc(w.rows.length)}</span></h2>
+    <p class="plans-index-note muted">Open questions across every plan this town has not
+      closed, newest first. Answering one is done on its plan, with the plan around it.</p>
+    ${w.error ? `<div class="error-note">${esc(w.error)}</div>` : ""}
+    ${shown.map((r) => `
+      <!-- Deliberately NOT data-rig/data-plan, which are the index row's own attributes:
+           these rows sit in the same element and a shared spelling would make one a row
+           of the other list to every selector and every focus restore on this tab. -->
+      <button type="button" class="row q-wait-row" data-qjump="${esc(r.key)}"
+              data-qrig="${esc(r.rig)}" data-qid="${esc(r.id)}">
+        <span class="row-main">
+          <span class="title wrap">${esc(r.ask)}</span>
+          <span class="sub">
+            <span class="mono">${esc(r.id)}</span>
+            <span>${esc(r.rig)}</span>
+            <span class="q-wait-title">${esc(r.title)}</span>
+          </span>
+        </span>
+        <span class="row-side">
+          ${r.options ? `<span class="badge">${esc(r.options)} option${
+  r.options === 1 ? "" : "s"}</span>` : '<span class="badge">open text</span>'}
+          ${r.rec ? '<span class="badge ok">recommended</span>' : ""}
+        </span>
+      </button>`).join("")}
+    ${caveats.length ? `<p class="plans-index-hid">${esc(`${caveats.join(" · ")}.`)}</p>` : ""}
+  </section>`;
+}
+
+/** Open the plan a question is on and go to the question. This is one of the few places on
+    this tab that MOVES the reader, and it is the shape gc-tf5 allows: somebody pressed a
+    row asking to be taken somewhere, so it scrolls and it takes focus. Everything that
+    puts something BACK goes through restore() and moves nothing. */
+function qJumpTo(rig, id, key) {
+  qState().jump = key;
+  if (state.plan && state.plan.rig === rig && state.plan.id === id) {
+    renderPlans();
+    return void qGo();
+  }
+  selectPlan(rig, id);
+}
+
+/** Land on the question, once the plan carrying it is drawn. Called at the end of every
+    paint of the document, because the prose arrives one fetch after the row was pressed.
+    A question that is not there — the plan was rewritten between the read and the press —
+    says so and clears the request, rather than waiting for a card that is never coming. */
+function qGo() {
+  const key = qState().jump;
+  if (!key) return;
+  const d = state.planData;
+  if (!d || d.loading) return;
+  const card = $(`#plans-doc .q-card[data-q="${cssq(key)}"]`);
+  qState().jump = "";
+  if (!card) {
+    return void qSays("That question is not in this plan any more — it was rewritten "
+      + "after the list was read. The plan itself is open above.", true);
+  }
+  card.scrollIntoView({ block: "center" });
+  ($(".q-opt", card) || $(".q-text", card))?.focus();
 }
 
 /* ---- how the plan changed, and what was decided (gc-tmj) ----
@@ -6209,6 +7041,18 @@ function reviewClick(act, id) {
 $("#view-plans").addEventListener("input", (ev) => {
   const box = ev.target.closest('[data-rvact="typing"]');
   if (box && rvState().draft) rvState().draft.text = box.value;
+  // An answer box is the same rule with one entry per question rather than one draft: the
+  // cards are rebuilt by every repaint, so what is typed lives in state and is written
+  // back by paintQuestionBoxes(). An entry emptied back out stops being an answer in hand
+  // — an opened-and-cleared box is not a decision.
+  const ans = ev.target.closest('[data-qact="typing"]');
+  if (!ans) return;
+  const b = qBlockFor(ans.dataset.q);
+  if (!b) return;
+  qFor(b).text = ans.value;
+  qTidy(ans.dataset.q);
+  // The bar above the plan carries the count, and it is outside the frozen document.
+  $("#plans-doc .plan-review")?.replaceWith(planStatic(reviewBar()));
 });
 
 /* The selection, watched rather than asked for. `selectionchange` is the only event that
@@ -6249,6 +7093,12 @@ $("#view-plans").addEventListener("click", (ev) => {
   if (ev.target.closest("[data-plan-seen]")) return void dismissPlanChange();
   const rvact = ev.target.closest("[data-rvact]");
   if (rvact) return void reviewClick(rvact.dataset.rvact, rvact.dataset.rv);
+  // The questions (gc-cgp). Before the index row below it, because a row in the waiting
+  // list is a jump to a question and not a plain selection of a plan.
+  const qact = ev.target.closest("[data-qact]");
+  if (qact) return void qClick(qact.dataset.qact, qact.dataset.q, qact.dataset.qi);
+  const jump = ev.target.closest("[data-qjump]");
+  if (jump) return void qJumpTo(jump.dataset.qrig, jump.dataset.qid, jump.dataset.qjump);
   // One diagram's source, shown beside its picture. Only the document repaints, like
   // the whole-plan toggle below — and for the same reason, since the two get pressed by
   // the same person checking the same thing.
