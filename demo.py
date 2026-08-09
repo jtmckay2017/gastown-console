@@ -166,6 +166,15 @@ def prose(backlog_block):
               text. That check belongs in the fixtures rather than in a scratch bead
               somebody has to remember to recreate — this is a page that can dispatch
               work, and the demo is the only test harness this project has.
+      ma-12   THE DIAGRAM CASE (gc-8v0): a plan whose argument is pictures, which is
+              what a plan about a lifecycle, a data model or a protocol actually is.
+              It carries all five diagram kinds that bead names — flowchart,
+              stateDiagram-v2, sequenceDiagram, erDiagram, classDiagram — plus one that
+              deliberately does not parse, which must say so IN PLACE while the rest of
+              the plan renders, plus the security case for a picture: two node labels
+              that have to arrive as visible characters rather than as markup or a
+              handler. Same bargain as ba-34's last section — a page that can dispatch
+              work does not take that on trust, and the demo is the only harness here.
       wp-122  a blocked card, so the pane's blocked-by list has something real above
               prose that says what the block is actually about.
       wp-90   closed with a reason, and notes underneath it — the retro case.
@@ -379,6 +388,130 @@ OPEN QUESTIONS
             },
         },
         "mobile_app": {
+            # THE DIAGRAM CASE (gc-8v0). See the note in this function's docstring: the
+            # five kinds the bead names, one that deliberately does not parse, and the
+            # security case for a picture, all in one plan because that is the only
+            # place this check can live without a town attached.
+            "ma-12": {
+                "design": """## What the trace says
+
+Cold start is 2.4s on a Pixel 4a and was 0.9s on the same device a release ago. It is
+not one regression: it is three synchronous things where there used to be two, and the
+third of them blocks the first frame.
+
+```mermaid
+flowchart TD
+  A[Process start] --> B[Application.onCreate]
+  B --> C{Flags cached on disk?}
+  C -- yes --> D[Read flags from disk]
+  C -- no --> E[Fetch flags over the network]
+  E --> F[Block the first frame]
+  D --> G[First frame]
+  F --> G
+  G --> H[Home screen ready]
+```
+
+The branch on the right is the regression. It arrived with the pricing experiment and
+nothing put it behind the cache.
+
+## The lifecycle we actually want
+
+```mermaid
+stateDiagram-v2
+  [*] --> Cold
+  Cold --> Warming: onCreate
+  Warming --> Ready: flags read from disk
+  Warming --> Degraded: nothing cached yet
+  Degraded --> Ready: fetch lands
+  Ready --> [*]
+```
+
+`Degraded` is the whole proposal. Today it does not exist, so a phone with no cached
+flags waits for the network instead of starting with last week's answer.
+
+## Who talks to whom on a cold start
+
+```mermaid
+sequenceDiagram
+  participant App
+  participant Cache as Disk cache
+  participant Flags as Flag service
+  App->>Cache: read(flags)
+  Cache-->>App: miss
+  App->>Flags: GET /v2/flags
+  Flags-->>App: 200 OK, 620ms at p50
+  App->>Cache: write(flags)
+  App->>App: render the first frame
+```
+
+## What is on disk
+
+```mermaid
+erDiagram
+  DEVICE ||--o{ FLAG_SNAPSHOT : caches
+  FLAG_SNAPSHOT ||--|{ FLAG : contains
+  FLAG_SNAPSHOT {
+    string etag
+    int fetched_at
+  }
+  FLAG {
+    string key
+    string value
+  }
+```
+
+## And the seam it goes behind
+
+```mermaid
+classDiagram
+  class FlagStore {
+    +read(key) Flag
+    +warm() void
+  }
+  class DiskFlags {
+    +read(key) Flag
+  }
+  class RemoteFlags {
+    +read(key) Flag
+  }
+  FlagStore <|-- DiskFlags
+  FlagStore <|-- RemoteFlags
+```
+
+## A diagram that does not parse
+
+Plans are written by agents and agents mistype. This one is wrong on purpose — the
+brace is never closed — and what has to happen is that it says so where it stands and
+everything above and below it still reads:
+
+```mermaid
+flowchart TD
+  A[Start] --> B{Is it cached?
+  B -- yes --> C[Done]
+```
+
+## Quoting things in a label is the part that bites
+
+A diagram is text an agent wrote, drawn by a layout engine, on a page that can dispatch
+work. Neither label below may become markup or a handler. What actually happens to them
+is not the same thing twice, and both answers are correct: mermaid's own strict mode
+takes the script tag out of the first one, so it draws as an EMPTY node — and the second
+is not markup at all, so it draws as the characters it is. The source under the picture
+is where the first one is still readable, which is the reason that button is there:
+
+```mermaid
+flowchart LR
+  X["<script>alert(1)</script>"] --> Y["onerror=alert(1)"]
+```
+
+OPEN QUESTIONS
+
+  1. Does `warm()` run on a background thread at onCreate, or on first miss?
+  2. How stale is too stale — do we serve a week-old snapshot, or refuse past a day?""",
+                "acceptance": "Cold start is under 1.1s at p50 on a Pixel 4a with an "
+                              "empty flag cache, and the first frame never waits on a "
+                              "network call.",
+            },
             "ma-9": {
                 "acceptance": "An empty push payload is dropped with a log line and no "
                               "crash; the case is covered by a test on both platforms.",
@@ -1050,8 +1183,11 @@ def fixtures():
         # A parked rig still has a backlog, and a ceremony is exactly when somebody
         # wants to look at it.
         _backlog_rig("mobile_app", [
+            # THE DIAGRAM CASE (gc-8v0) — see the note in prose(). Its design carries
+            # every diagram kind the renderer is asked to draw, plus one that does not
+            # parse, so the mermaid path is checkable with no town attached.
             _bead("ma-12", "Cold start regressed to 2.4s on mid-tier Android", "bug", 1,
-                  hours=5),
+                  plan=True, hours=5),
             _bead("ma-15", "Offline queue replays out of order", "bug", 2,
                   blocked_by=["ma-12"], hours=26),
             # Marked blocked by hand, with no edge to say by what. A common shape and

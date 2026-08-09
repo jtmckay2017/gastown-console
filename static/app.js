@@ -139,6 +139,12 @@ const state = {
   // and eight seconds of "reading…" under a plan somebody just chose is the difference
   // between a feature and a spinner. See pullPlanHistory().
   planHist: null,
+  // Which diagrams in the open plan are showing their source as well as their picture
+  // (gc-8v0). Keyed by the diagram's own text rather than by position, so it survives
+  // the repaint the press itself causes and does not move to a different diagram when
+  // an agent adds one above it. A refused diagram is not in here — it shows its source
+  // unconditionally, which is the point of the refusal.
+  mmdSrc: new Set(),
   // The map's last markup. The pictures are the biggest subtree on the page and they
   // scroll inside their own boxes, so they are only rewritten when they change — see
   // renderMap.
@@ -164,6 +170,11 @@ $("#theme").onclick = () => {
   const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   document.documentElement.dataset.theme = next;
   localStorage.setItem("gt-theme", next);
+  // Everything on this page is themed by CSS custom properties and needs no repaint —
+  // except a drawn diagram, which is an SVG with the palette baked into it by a layout
+  // engine (gc-8v0). Those are cached per theme, so this asks for the other drawing;
+  // the one that was on screen a moment ago is still in hand if the toggle comes back.
+  if (state.snap && $("#plans-doc")) paintPlansDoc();
 };
 
 /* ---------------- tabs ---------------- */
@@ -3521,12 +3532,19 @@ function backlogLanded() {
 
 /* The complete set of elements and attributes the renderer may create. Anything not on
    these two lists is a bug rather than a fallback, and pel() says so loudly the first
-   time it is asked — which in this project means the first run of `--demo`. */
+   time it is asked — which in this project means the first run of `--demo`.
+
+   `button` and the four attributes under it are gc-8v0's, and they are the deliberate
+   act this comment asks for: a mermaid fence draws as a picture, and a picture needs a
+   named, focusable control that shows the text it was drawn from. Nothing in a PLAN's
+   text can reach them — every string that lands on one of these is a constant in this
+   file or an id this file computed. */
 const PL_TAGS = new Set(["section", "h3", "h4", "h5", "h6", "p", "span", "div", "ul",
   "ol", "li", "pre", "code", "blockquote", "hr", "table", "thead", "tbody", "tr", "th",
-  "td", "a", "strong", "em"]);
+  "td", "a", "strong", "em", "button"]);
 const PL_ATTRS = new Set(["class", "tabindex", "role", "scope", "aria-label",
-  "aria-hidden", "href", "target", "rel", "data-lang"]);
+  "aria-hidden", "href", "target", "rel", "data-lang",
+  "id", "type", "aria-expanded", "aria-controls", "data-mmd"]);
 
 /** One element, allowlisted. Children are Nodes or strings, and a string becomes a TEXT
     node — which is the whole point of the file: there is no path from a plan's text to
@@ -3946,8 +3964,17 @@ function planBlocks(text) {
     scrolls sideways when the content is wider than the measure and a scroll only a mouse
     can reach is not on this page. A fence keeps its info string on the `<code>` element
     in `data-lang` — shown to the reader as a label beside the block, and left in the DOM
-    for gc-8v0 to find its own blocks by. */
+    for the diagram section below to find its own blocks by.
+
+    ONE INFO STRING IS DRAWN RATHER THAN QUOTED (gc-8v0): a ```mermaid fence is a picture
+    and goes to planDiagram(). Everything else — including a fence in a language nobody
+    here has heard of — is text, which is the safe default and stays the default. */
 function planPre(b) {
+  if (b.lang === "mermaid") return planDiagram(b);
+  return planCode(b);
+}
+
+function planCode(b) {
   const pre = pel("pre", { class: "pl-pre", tabindex: "0", role: "group",
     "aria-label": b.lang ? `Code block, ${b.lang}` : "Preformatted block" },
   [b.lang ? pel("code", { class: "pl-code", "data-lang": b.lang }, [b.text]) : b.text]);
@@ -4004,6 +4031,481 @@ function planNodes(blocks) {
 }
 
 const planProse = (text) => planNodes(planBlocks(text));
+
+/* ---- diagrams ----
+
+   A ```mermaid fence draws as a picture (gc-8v0). The work heading for this tab is state
+   machines, data models and eventually netcode, all of which are diagrams before they
+   are code — and the plan that prompted this was already written, with a flowchart in
+   it, and arrived on the page as literal text.
+
+   VENDORED, PINNED, LOCAL, LAZY. Mermaid is the only third-party code in this project
+   and it is here under conditions rather than by default — see static/vendor/README.md
+   for the version, the source, the hash and the chain that ties them together, and
+   CLAUDE.md for the argument. Four of those conditions are enforced here rather than
+   there: it is served from /static (no CDN — this is a localhost tool, and a CDN is a
+   privacy leak and an outage waiting to happen), it is 3.4 MiB and is therefore fetched
+   the FIRST TIME A PLAN ACTUALLY HAS A DIAGRAM IN IT rather than on page load, it is
+   fetched once per session, and nothing on any read path waits for it.
+
+   IT IS NOT TRUSTED WITH THE PAGE, WHICH IS THE WHOLE POINT. Mermaid renders to a STRING
+   of SVG, and SVG is markup with a script element in its vocabulary — so handing that
+   string to innerHTML would undo gc-cmk's entire argument on the very tab that argument
+   was made for. Three layers instead, and none of them is optional:
+
+   1. MERMAID'S OWN GATE: securityLevel "strict", which is its strictest non-iframe
+      setting. It encodes HTML tags found in diagram labels rather than parsing them,
+      and it disables `click` — the directive that binds a callback or a link to a node.
+      We also never call the `bindFunctions` its renderer hands back, which is the other
+      half of that same switch. `htmlLabels` is off as well, so a label is SVG text and
+      no <foreignObject> full of HTML is produced in the first place.
+   2. OUR OWN ALLOWLIST, because "strict" is mermaid's promise and this page can dispatch
+      work. The returned string is parsed as XML and then REBUILT — createElementNS for
+      elements on MMD_EL, setAttribute for attributes on MMD_AT, createTextNode for text.
+      Nothing is assigned to innerHTML, exactly as in the renderer above, so a <script>
+      or an onclick in that string has no path into the document even if mermaid's gate
+      let it through. What was dropped is COUNTED and said on the page: a diagram quietly
+      missing a piece is the failure this console does not get to have.
+   3. A SHADOW ROOT, for the one thing an element allowlist cannot hold. Mermaid puts a
+      <style> element inside its SVG and interpolates the diagram's own `style` and
+      `classDef` directives into it — so a hostile plan could otherwise write a selector
+      that reaches the console's page. Inside a shadow root that CSS cannot escape, and
+      the containment is the browser's rather than ours. (@import and any url() that is
+      not a fragment are stripped on the way in as well, so the sheet cannot fetch.)
+
+   A BAD DIAGRAM IS A BAD DIAGRAM, NOT A BLANK TAB. A parse failure shows mermaid's own
+   error — with its caret, which points at the offending column — in place, with the
+   source underneath it, and the rest of the plan renders exactly as it would have. The
+   render happens off the document and nothing here throws into planNode().
+
+   IT IS DRAWN ONCE, NOT EVERY EIGHT SECONDS. The plans document repaints on every poll,
+   and re-running a layout engine over every diagram each time would be both slow and a
+   flicker. So a drawn diagram is cached by its source text AND the theme it was drawn
+   for — mermaid bakes colours into the SVG, so the two themes are two pictures — and a
+   repaint clones the cached node. The cache is bounded; a long read of a long backlog
+   must not accumulate megabytes of SVG. */
+
+const MMD_SRC = "/static/vendor/mermaid-11.16.1.min.js";
+/* Mermaid's own cap is 50000. Ours is lower and checked first, so an oversized block
+   gets a sentence about what happened instead of an exception with a number in it. */
+const MMD_MAX = 40000;
+const MMD_KEEP = 24;            // drawn diagrams held at once, oldest evicted
+
+const MMD_CACHE = new Map();    // key -> {svg, dropped} | {error}
+const MMD_BUSY = new Set();     // keys with a render in flight
+let MMD_LOAD = null;
+let MMD_SEQ = 0;
+let MMD_BEAT = 0;
+
+/** Load the vendored bundle, once, on first need. A failure is remembered as a failure:
+    a file that is not in /static will not appear between one diagram and the next, and
+    re-fetching 3.4 MiB per block to prove that again would be the wrong kind of hope. */
+function mermaidReady() {
+  if (MMD_LOAD) return MMD_LOAD;
+  MMD_LOAD = new Promise((ok, no) => {
+    const s = document.createElement("script");
+    s.src = MMD_SRC;
+    s.onload = () => (globalThis.mermaid ? ok(globalThis.mermaid)
+      : no(new Error(`${MMD_SRC} loaded but registered no mermaid`)));
+    s.onerror = () => no(new Error(`could not load ${MMD_SRC} — is static/vendor there?`));
+    document.head.append(s);
+  });
+  return MMD_LOAD;
+}
+
+/** The console's palette, handed to mermaid as its own theme variables. `base` is the
+    only built-in theme that honours them; the alternative was mermaid's default, which
+    is a white card in the middle of a dark page.
+
+    They are read off the live custom properties rather than copied, so the two themes
+    stay one definition in app.css — and `useMaxWidth` is off on purpose: a diagram
+    scaled down to a phone's width is a picture of a diagram. It keeps its size and the
+    box around it scrolls, which is what the tables on this tab already do. */
+function mmdConfig() {
+  const cs = getComputedStyle(document.documentElement);
+  const v = (n) => cs.getPropertyValue(n).trim();
+  const dark = document.documentElement.dataset.theme !== "light";
+  const fit = { useMaxWidth: false };
+  return {
+    startOnLoad: false,
+    securityLevel: "strict",
+    htmlLabels: false,
+    theme: "base",
+    darkMode: dark,
+    maxTextSize: MMD_MAX,
+    maxEdges: 500,
+    fontFamily: v("--sans"),
+    flowchart: { ...fit, htmlLabels: false },
+    sequence: fit,
+    state: fit,
+    class: { ...fit, htmlLabels: false },
+    er: fit,
+    gantt: fit,
+    journey: fit,
+    pie: fit,
+    themeVariables: {
+      darkMode: dark,
+      background: v("--surface"),
+      fontFamily: v("--sans"),
+      fontSize: "14px",
+      primaryColor: v("--surface-3"),
+      primaryTextColor: v("--text"),
+      primaryBorderColor: v("--border"),
+      secondaryColor: v("--surface-2"),
+      tertiaryColor: v("--surface"),
+      mainBkg: v("--surface-3"),
+      nodeBorder: v("--border"),
+      nodeTextColor: v("--text"),
+      textColor: v("--text"),
+      titleColor: v("--text"),
+      lineColor: v("--muted"),
+      clusterBkg: v("--surface-2"),
+      clusterBorder: v("--border"),
+      edgeLabelBackground: v("--surface"),
+      labelBackground: v("--surface"),
+      noteBkgColor: v("--surface-2"),
+      noteTextColor: v("--text"),
+      noteBorderColor: v("--border"),
+      actorBkg: v("--surface-3"),
+      actorBorder: v("--border"),
+      actorTextColor: v("--text"),
+      actorLineColor: v("--muted"),
+      signalColor: v("--text"),
+      signalTextColor: v("--text"),
+      labelBoxBkgColor: v("--surface-2"),
+      labelBoxBorderColor: v("--border"),
+      labelTextColor: v("--text"),
+      loopTextColor: v("--text"),
+      activationBkgColor: v("--surface-3"),
+      activationBorderColor: v("--accent"),
+      sequenceNumberColor: v("--bg"),
+      altBackground: v("--surface-2"),
+      attributeBackgroundColorOdd: v("--surface-2"),
+      attributeBackgroundColorEven: v("--surface"),
+      errorBkgColor: v("--red"),
+      errorTextColor: v("--bg"),
+    },
+  };
+}
+
+/* ---- the SVG allowlist ----
+   The complete vocabulary a drawn diagram may arrive in. It is a THIRD list beside
+   PL_TAGS and PL_ATTRS rather than an extension of them, because it is a different
+   language in a different namespace with a different threat in it — and because the
+   two lists above are the specification of what a PLAN may say, which is a separate
+   question from what a layout engine may draw.
+
+   Absent on purpose, and each for a reason: <script> and <handler>; <foreignObject>,
+   which is the door back into HTML and is why htmlLabels is off; <image>, <use> and
+   <feImage>, each of which can name a document and therefore fetch;
+   <animate>/<set>/<animateTransform>, which can retarget an attribute after the check
+   has run. <a> is on the list as a CONTAINER only — href is not on MMD_AT, so a link in
+   a diagram draws its label and goes nowhere, which is `securityLevel: strict` said a
+   second time in our own words.
+
+   The filter primitives ARE here, and they were the thing this list got wrong first
+   time out: mermaid drops a shadow under every node, and refusing <filter> made every
+   diagram in the demo report eleven to fifty-nine missing parts. They compute pixels
+   out of pixels already on the canvas and can name nothing outside it. */
+const SVG_NS = "http://www.w3.org/2000/svg";
+const MMD_EL = new Set(["svg", "g", "a", "defs", "symbol", "marker", "clipPath", "mask",
+  "pattern", "linearGradient", "radialGradient", "stop", "path", "rect", "circle",
+  "ellipse", "line", "polyline", "polygon", "text", "tspan", "textPath", "style",
+  "title", "desc", "switch", "filter", "feDropShadow", "feGaussianBlur", "feOffset",
+  "feFlood", "feComposite", "feBlend", "feColorMatrix", "feMerge", "feMergeNode",
+  "feMorphology", "feTile"]);
+const MMD_AT = new Set(["id", "class", "style", "d", "x", "y", "dx", "dy", "x1", "x2",
+  "y1", "y2", "cx", "cy", "r", "rx", "ry", "width", "height", "points", "transform",
+  "viewbox", "viewBox", "preserveaspectratio", "preserveAspectRatio", "fill",
+  "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity",
+  "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin",
+  "stroke-miterlimit", "opacity", "visibility", "display", "font-family", "font-size",
+  "font-style", "font-weight", "letter-spacing", "text-anchor", "text-decoration",
+  "dominant-baseline", "alignment-baseline", "baseline-shift", "white-space",
+  "marker-start", "marker-mid", "marker-end", "markerwidth", "markerWidth",
+  "markerheight", "markerHeight", "markerunits", "markerUnits", "orient", "refx", "refX",
+  "refy", "refY", "gradientunits", "gradientUnits", "gradienttransform",
+  "gradientTransform", "spreadmethod", "spreadMethod", "offset", "stop-color",
+  "stop-opacity", "patternunits", "patternUnits", "clip-path", "clip-rule", "mask",
+  "pointer-events", "cursor", "shape-rendering", "text-rendering", "vector-effect",
+  "role", "aria-label", "aria-labelledby", "aria-describedby", "aria-hidden",
+  "aria-roledescription",
+  // the filter primitives above, and what they are made of
+  "filter", "filterunits", "filterUnits", "primitiveunits", "primitiveUnits", "in",
+  "in2", "result", "mode", "operator", "type", "values", "stddeviation", "stdDeviation",
+  "flood-color", "flood-opacity", "color-interpolation-filters", "k1", "k2", "k3", "k4",
+  "radius", "amplitude", "exponent", "slope", "intercept"]);
+
+/** Bookkeeping a drawing carries that nothing on this page reads: mermaid's own
+    `data-*` attributes and the `name` it hangs off an actor, and the namespace
+    declarations a rebuilt tree has no use for — its elements are created in the SVG
+    namespace already. These are dropped like anything else off the allowlist. They are
+    simply not COUNTED, because the count is a promise to the reader about what they are
+    missing from the picture, and none of these was ever going to be visible in it. */
+const mmdQuiet = (n) => n.startsWith("data-") || n === "name" || n === "xmlns"
+  || n.startsWith("xmlns:");
+
+/** Every url() in a value must be a same-document fragment. That is what `fill="url(
+    #grad)"`, `marker-end` and `clip-path` legitimately are, and it is the whole of what
+    they are allowed to be — anything that could name a document is refused, along with
+    anything this pattern cannot read confidently enough to say. */
+function mmdFragmentsOnly(value) {
+  const found = (value.match(/url\(/gi) || []).length;
+  if (!found) return true;
+  let seen = 0;
+  const re = /url\(\s*(['"]?)([^)'"]*)\1\s*\)/gi;
+  for (let m = re.exec(value); m; m = re.exec(value)) {
+    seen++;
+    if (!m[2].trim().startsWith("#")) return false;
+  }
+  return seen === found;
+}
+
+/** One attribute, checked by name and then by value. Namespaced names (`xlink:href`,
+    and `xmlns`, which a rebuilt tree does not need because its elements are created in
+    the SVG namespace already) never reach the allowlist. */
+function mmdAttrOk(name, value) {
+  const n = name.toLowerCase();
+  if (n.startsWith("on") || n.includes(":") || n === "xmlns") return false;
+  if (!MMD_AT.has(name) && !MMD_AT.has(n)) return false;
+  if (!mmdFragmentsOnly(value)) return false;
+  if (n === "style" && /@import|expression\s*\(|behaviou?r\s*:/i.test(value)) return false;
+  return true;
+}
+
+/** Mermaid's stylesheet, with the two things a stylesheet can do that this one may not:
+    pull another sheet in, and fetch. Its SELECTORS are left alone — they are contained
+    by the shadow root, which is a boundary the browser enforces and this function does
+    not have to be clever enough to replace. */
+function mmdCss(text, drop) {
+  const was = String(text || "");
+  const css = was
+    .replace(/@(?:import|charset|namespace)[^;{]*;?/gi, "")
+    .replace(/url\(\s*(['"]?)([^)]*)\1\s*\)/gi,
+      (all, q, u) => (u.trim().startsWith("#") ? all : "none"));
+  if (css !== was) drop.n++;
+  return css;
+}
+
+/** One element, rebuilt. Comments, processing instructions and CDATA are not copied at
+    all; text is a text node; anything off either list is dropped and counted. */
+function mmdNode(src, drop) {
+  const el = document.createElementNS(SVG_NS, src.localName);
+  for (const a of src.attributes) {
+    if (mmdAttrOk(a.name, a.value)) el.setAttribute(a.name, a.value);
+    else if (!mmdQuiet(a.name.toLowerCase())) drop.n++;
+  }
+  if (src.localName === "style") {
+    el.textContent = mmdCss(src.textContent, drop);
+    return el;
+  }
+  for (const kid of src.childNodes) {
+    if (kid.nodeType === Node.TEXT_NODE) {
+      el.append(document.createTextNode(kid.nodeValue));
+    } else if (kid.nodeType !== Node.ELEMENT_NODE) {
+      continue;
+    } else if (MMD_EL.has(kid.localName)) {
+      el.append(mmdNode(kid, drop));
+    } else {
+      drop.n++;
+    }
+  }
+  return el;
+}
+
+/** Mermaid's output string, as a tree this console built itself. Parsed as XML — which
+    runs nothing, and would not run anything even if it contained a script, since a
+    parsed document is not a live one — and then rebuilt from the allowlist above. */
+function mmdClean(markup) {
+  const doc = new DOMParser().parseFromString(String(markup || ""), "image/svg+xml");
+  const root = doc.documentElement;
+  if (!root || root.localName !== "svg") {
+    return { error: "mermaid returned something that is not an SVG document." };
+  }
+  const drop = { n: 0 };
+  return { svg: mmdNode(root, drop), dropped: drop.n };
+}
+
+/** What went wrong, in mermaid's own words. Its parse errors carry a caret line that
+    points at the offending column, which is the most useful thing anybody gets out of
+    this path, so the newlines are kept and the block that shows it is preformatted. */
+function mmdWhy(e) {
+  const said = (e && (e.str || e.message)) || String(e || "");
+  return said.length > 2000 ? `${said.slice(0, 2000)}\n…` : said;
+}
+
+/** A repaint, coalesced. Several diagrams in one plan settle at several moments and
+    each one wants the document redrawn; a plan with five of them is not five repaints.
+    The redraw hits the cache for whatever has finished and leaves the rest waiting. */
+function mmdSettled() {
+  if (MMD_BEAT) return;
+  MMD_BEAT = setTimeout(() => {
+    MMD_BEAT = 0;
+    if (state.snap && $("#plans-doc")) paintPlansDoc();
+  }, 0);
+}
+
+function mmdRemember(key, value) {
+  MMD_CACHE.set(key, value);
+  for (const stale of MMD_CACHE.keys()) {
+    if (MMD_CACHE.size <= MMD_KEEP) break;
+    MMD_CACHE.delete(stale);
+  }
+  return value;
+}
+
+/** Draw one diagram, off the document, and remember the answer either way. Nothing here
+    is allowed to reject: the caller is a synchronous renderer building a plan, and the
+    failure of a picture is a note on the page rather than an unhandled rejection. */
+async function mmdDraw(key, text) {
+  try {
+    const mermaid = await mermaidReady();
+    // Configuration is global to the library and the theme can have moved since the
+    // last diagram, so it is set per render rather than once at load.
+    mermaid.initialize(mmdConfig());
+    const id = `mmd-r${(MMD_SEQ += 1)}`;
+    let out;
+    try {
+      // `bindFunctions` is deliberately not called: it is what attaches a diagram's
+      // `click` handlers, and strict mode having already refused them is not a reason
+      // to keep the second door unlocked.
+      out = await mermaid.render(id, text);
+    } finally {
+      // The renderer measures text in a temporary element of its own. It usually takes
+      // that away again; on a parse failure it does not always, and an orphan is a
+      // stray graphic sitting in the page.
+      for (const stray of [id, `d${id}`]) document.getElementById(stray)?.remove();
+    }
+    mmdRemember(key, mmdClean(out && out.svg));
+  } catch (e) {
+    mmdRemember(key, { error: mmdWhy(e) });
+  } finally {
+    MMD_BUSY.delete(key);
+    mmdSettled();
+  }
+}
+
+/* A diagram is one picture per (source, theme): mermaid bakes the palette into the SVG,
+   so the same flowchart in the two themes is two drawings and one cache key would show
+   yesterday's colours after the toggle. */
+const mmdKey = (text) => `${document.documentElement.dataset.theme || "dark"}\n${text}`;
+
+/** A stable, short name for one diagram's source, so the "show me the text" toggle can
+    be remembered across the repaint that the toggle itself causes. Not a checksum and
+    not pretending to be one — two identical diagrams share a key, which is correct,
+    since they are the same text and the toggle is about text. */
+function mmdHash(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+/* The style that rides INSIDE each diagram's shadow root. It is a constant in this file
+   — the shadow boundary keeps mermaid's sheet in, and this one is what keeps the
+   console's own layout rules from having to reach across it. */
+const MMD_SHADOW_CSS = `:host { display: block; }
+svg { display: block; height: auto; max-width: none; }
+svg text { white-space: pre; }`;
+
+/** The kind of diagram, for the picture's accessible name — the first word of the
+    source, which is `flowchart`, `sequenceDiagram`, `stateDiagram-v2` and so on. It is
+    the author's own word and is clamped to something label-shaped rather than trusted. */
+function mmdKind(text) {
+  const first = String(text).trim().split(/\s|\n|;/)[0] || "";
+  return /^[A-Za-z][\w-]{0,23}$/.test(first) ? first : "diagram";
+}
+
+/** The picture, in a box that scrolls and that the keyboard can scroll — the same
+    bargain the tables on this tab make, and for the same reason. `role="img"` with a
+    name, because the thing inside is a drawing and reading its text nodes out in
+    layout order is not a description of it; the text is one press away underneath. */
+function mmdBox(hit, kind) {
+  const box = pel("div", { class: "pl-mmd-box", tabindex: "0", role: "img",
+    "aria-label": `Diagram, ${kind}` });
+  const root = box.attachShadow({ mode: "open" });
+  const style = document.createElement("style");
+  style.textContent = MMD_SHADOW_CSS;
+  root.append(style, hit.svg.cloneNode(true));
+  return box;
+}
+
+/** The source of one diagram, as the author typed it — the recovery path for a picture,
+    and the whole of what a screen reader gets to read instead of the drawing. */
+const mmdSource = (id, text) => pel("pre", {
+  class: "pl-pre pl-mmd-src", id, tabindex: "0", role: "group",
+  "aria-label": "Diagram source, mermaid",
+}, [pel("code", { class: "pl-code", "data-lang": "mermaid" }, [text])]);
+
+/** One ```mermaid fence, in whichever of its three states it is in: waiting to be drawn,
+    drawn, or refused with a reason. Never throws — a fence that cannot become a picture
+    becomes the fenced block it would have been anyway. */
+function planDiagram(b) {
+  try {
+    return mermaidFigure(b);
+  } catch (e) {
+    const box = planCode(b);
+    const note = pel("p", { class: "pl-mmd-err-note" },
+      [`This diagram could not be drawn: ${mmdWhy(e)}`]);
+    return pel("div", { class: "pl-mmd" }, [note, box]);
+  }
+}
+
+function mermaidFigure(b) {
+  const text = b.text;
+  const id = `mmd-src-${mmdHash(text)}`;
+  const kind = mmdKind(text);
+  const key = mmdKey(text);
+  const hit = text.length > MMD_MAX
+    ? { error: `The diagram is ${text.length} characters and the console draws up to `
+        + `${MMD_MAX}. It is shown as text instead.` }
+    : MMD_CACHE.get(key);
+  if (!hit && !MMD_BUSY.has(key)) {
+    MMD_BUSY.add(key);
+    mmdDraw(key, text);
+  }
+  // Refused: the error where the picture would have been, and the source under it
+  // permanently rather than behind a toggle — a diagram nobody can see is exactly when
+  // its text stops being optional.
+  if (hit && hit.error) {
+    return pel("div", { class: "pl-mmd is-bad" }, [
+      pel("div", { class: "pl-mmd-err" }, [
+        pel("p", { class: "pl-mmd-err-note" }, ["This diagram did not parse. "
+          + "The rest of the plan is unaffected."]),
+        pel("pre", { class: "pl-mmd-why", tabindex: "0", role: "group",
+          "aria-label": "Why the diagram did not draw" }, [hit.error]),
+      ]),
+      mmdSource(id, text),
+    ]);
+  }
+  if (!hit) {
+    return pel("div", { class: "pl-mmd" }, [
+      pel("div", { class: "pl-mmd-wait" }, [`drawing the ${kind}…`]),
+      mmdSource(id, text),
+    ]);
+  }
+  const shown = state.mmdSrc.has(id);
+  return pel("div", { class: "pl-mmd" }, [
+    mmdBox(hit, kind),
+    pel("div", { class: "pl-mmd-bar" }, [
+      pel("button", { type: "button", class: `chip ${shown ? "is-active" : ""}`,
+        "data-mmd": id, "aria-expanded": String(shown), "aria-controls": id },
+      ["Diagram source"]),
+      pel("span", { class: "pl-mmd-kind" }, [kind]),
+      // Said, not swallowed: the allowlist above is the reason this console will render
+      // a picture an agent wrote at all, and a reader is owed the fact that it fired.
+      hit.dropped
+        ? pel("span", { class: "pl-mmd-drop" },
+          [`${hit.dropped} part${hit.dropped === 1 ? "" : "s"} of this drawing `
+            + `${hit.dropped === 1 ? "was" : "were"} not on the console's allowlist `
+            + "and were left out."])
+        : null,
+    ]),
+    shown ? mmdSource(id, text) : null,
+  ]);
+}
 
 /* ---- the view ----
 
@@ -4263,14 +4765,22 @@ function plansDocHtml(m) {
 function paintPlansDoc(m) {
   const el = $("#plans-doc");
   const d = document.activeElement && document.activeElement.dataset;
-  const was = d && (d.form ? `f:${d.form}` : d.pre ? `p:${d.pre}` : d.planRaw ? "r:1" : "");
+  // A diagram's own source toggle is keyed by the diagram rather than by position
+  // (gc-8v0): a picture that finishes drawing changes how many scrollable blocks are in
+  // the document, so the positional key beside it would move under the very repaint
+  // that finishing causes.
+  const was = d && (d.form ? `f:${d.form}` : d.mmd ? `m:${d.mmd}`
+    : d.pre ? `p:${d.pre}` : d.planRaw ? "r:1" : "");
   el.innerHTML = plansDocHtml(m || backlogModel("all"));
   $("#plans-prose")?.append(plansProseNodes());
-  $$("#plans-doc .pl-pre, #plans-doc .pl-tw").forEach((n, i) => { n.dataset.pre = String(i); });
+  $$("#plans-doc .pl-pre, #plans-doc .pl-tw, #plans-doc .pl-mmd-box")
+    .forEach((n, i) => { n.dataset.pre = String(i); });
   if (was) {
-    $$("#plans-doc [data-form], #plans-doc [data-pre], #plans-doc [data-plan-raw]")
+    $$("#plans-doc [data-form], #plans-doc [data-mmd], #plans-doc [data-pre], "
+      + "#plans-doc [data-plan-raw]")
       .find((n) => (n.dataset.form ? `f:${n.dataset.form}`
-        : n.dataset.pre ? `p:${n.dataset.pre}` : "r:1") === was)
+        : n.dataset.mmd ? `m:${n.dataset.mmd}`
+          : n.dataset.pre ? `p:${n.dataset.pre}` : "r:1") === was)
       ?.focus();
   }
 }
@@ -4780,6 +5290,14 @@ $("#view-plans").addEventListener("click", (ev) => {
   if (ev.target.closest("[data-form-save]")) return void submitForm();
   if (ev.target.closest("[data-dispatch-reload]")) return void rereadForApproval();
   if (ev.target.closest("[data-plan-seen]")) return void dismissPlanChange();
+  // One diagram's source, shown beside its picture. Only the document repaints, like
+  // the whole-plan toggle below — and for the same reason, since the two get pressed by
+  // the same person checking the same thing.
+  const mmd = ev.target.closest("[data-mmd]");
+  if (mmd) {
+    if (!state.mmdSrc.delete(mmd.dataset.mmd)) state.mmdSrc.add(mmd.dataset.mmd);
+    return void paintPlansDoc();
+  }
   if (ev.target.closest("[data-plan-raw]")) {
     // Only the document repaints. The form under it — if one is open — is a separate
     // element and keeps whatever is typed in it: reading the source of a plan you are
