@@ -1167,6 +1167,50 @@ h6.pl-h { font-size: 13px; font-weight: 650; letter-spacing: 0; color: var(--mut
 .pl-table .pl-al-l { text-align: left; }
 .pl-table .pl-al-c { text-align: center; }
 .pl-table .pl-al-r { text-align: right; font-variant-numeric: tabular-nums; }
+/* ---------- a diagram in a plan (gc-8v0) ----------
+   A ```mermaid fence is a picture. Everything below is drawn around it rather than in
+   it: the SVG itself lives in a shadow root with its own stylesheet, which is what
+   stops a diagram's `classDef` from writing selectors into this file's page — so none
+   of these rules can reach inside one, and none of mermaid's can reach out. */
+.pl-mmd { margin-top: 14px; }
+/* Past the measure, like the table box and for the same reason: a state machine is not
+   prose and squeezing it to 74ch is not a kindness. It keeps its drawn size and the box
+   scrolls, which is why the box is focusable — that scroll belongs to the keyboard as
+   much as to a trackpad, and on a phone this is the difference between reading a
+   diagram and looking at a thumbnail of one. */
+.pl-mmd-box {
+  max-width: 100%; overflow: auto; padding: 12px;
+  background: var(--surface-2); border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+}
+.pl-mmd-box:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+/* The controls under the picture. The source button is the recovery path for the one
+   thing on this page that a screen reader cannot read and a small screen can lose. */
+.pl-mmd-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px;
+}
+.pl-mmd-kind {
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: .04em; color: var(--muted);
+}
+/* Not muted: "part of this drawing was left out" is not small print, for the same
+   reason a failed history read is not. */
+.pl-mmd-drop { font-size: 12px; line-height: 1.45; color: var(--text); }
+.pl-mmd-wait { padding: 14px 12px; font-size: 12.5px; color: var(--muted); }
+/* A diagram that did not parse. Red AND boxed AND said in words — colour is never the
+   only carrier of meaning here — with mermaid's own message underneath, caret and all,
+   and the source below that permanently rather than behind a toggle. */
+.pl-mmd.is-bad .pl-mmd-err {
+  padding: 10px 12px; border: 1px solid var(--red); border-left-width: 3px;
+  border-radius: var(--radius-sm); background: var(--surface-2);
+}
+.pl-mmd-err-note { font-size: 13px; line-height: 1.5; color: var(--text); }
+.pl-mmd-why {
+  margin-top: 8px; overflow-x: auto; font-family: var(--mono); font-size: 12px;
+  line-height: 1.5; color: var(--muted);
+}
+.pl-mmd-why:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.pl-mmd .pl-mmd-src { margin-top: 8px; }
+
 /* The source itself. Not held to the measure — it is already wrapped at whatever width
    its author's terminal was, and re-wrapping it would make this a third rendering
    instead of the thing the other two are checked against. */

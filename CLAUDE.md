@@ -16,7 +16,7 @@ twenty lines by hand instead.
 Runtime floor is Python 3.9 and a modern browser. `static/app.js` is one plain `<script src>`,
 not a module; `static/app.css` is hand-written CSS with custom properties.
 
-### The one carve-out: vendored static assets
+### The one carve-out: vendored static assets — `static/vendor/`
 
 **Amended 2026-08-08 by the operator, directly.** He was asked whether to vendor mermaid for
 diagram rendering in the Plans tab and said: *"i dont mind vendoring. as long as it is safe
@@ -24,23 +24,44 @@ code and ships well"*, then *"Approve we need this to be a good app."*
 
 A committed static file is not the thing this constraint was written against. It breaks no
 install step, needs no toolchain, and survives `git clone && python3 server.py`. What the
-constraint protects is the *absence of a build*, and a vendored file honours that.
+constraint protects is the *absence of a build*, and a vendored file honours that — the clone
+still installs nothing.
 
-So a vendored asset is permitted when ALL of these hold:
+So a vendored asset is permitted when ALL of these hold, and a change that breaks any one of
+them breaks the constraint above:
 
-* **pinned and committed** — an exact version, in the repo, not fetched at run time
-* **served locally** from `/static` — never a CDN. This is a localhost tool; a CDN is both a
-  privacy leak and an outage waiting to happen, and it breaks working offline
-* **recorded** — source URL, version and SHA-256 in a comment beside it. A vendored file whose
-  provenance nobody can check is worse than a dependency
-* **loaded lazily** if it is large, so panels that do not need it do not pay for it
+* **Pinned, hashed and provenanced** — an exact version, committed, never fetched at run time,
+  with its source URL, its SHA-256 and (where upstream publishes one) the tarball's own
+  integrity hash recorded beside it, plus the script that checks the whole chain. A vendored
+  file whose provenance nobody can check is worse than a dependency.
+* **Served locally from `/static`. Never a CDN.** This is a localhost tool: a CDN is both a
+  privacy leak and an outage waiting to happen, and "works with the network off" is an
+  acceptance criterion, not a nicety. The bundle itself must ask the network for nothing
+  either — no `import()`, no `fetch`, no XHR — and that is checkable with `grep`.
+* **Loaded lazily** if it is large, so panels that do not need it do not pay for it. Mermaid's
+  3.4&nbsp;MiB is not paid on page load, or by a plan with no diagram in it, or by an operator
+  who never opens one: `mermaidReady()` fetches it on the first mermaid fence.
+* **Not trusted with the page.** Mermaid emits a *string of SVG*, which is markup with
+  `<script>` in its vocabulary — so it goes through this console's own allowlist and into a
+  shadow root rather than into `innerHTML`. See the "diagrams" section of `app.js`, and the
+  security section below. Anything vendored that produces markup inherits this obligation.
+* **One file.** A second one is a design decision that needs a human, exactly like a new write
+  endpoint is. `static/vendor/README.md` says so at the top, where somebody adding one will
+  read it.
 
 Anything failing those is still a hold, and the refinery should hold it. A CDN link, an
 unpinned file, or one with no recorded hash is exactly what constraint 1 exists to stop.
 
 Hand-write it when hand-writing is reasonable — the markdown renderer is hand-rolled and
-stays that way. Vendor when it plainly is not: mermaid is ~1&nbsp;MB of layout algorithms and
+stays that way. Vendor when it plainly is not: mermaid is 3.4&nbsp;MiB of layout algorithms and
 writing it by hand is not an engineering trade, it is a joke.
+
+**What is actually in `static/vendor/` is mermaid, and it is the only third-party code here**
+(gc-8v0). The operator asked for diagrams in plans and approved the cost in the same breath,
+because the work heading for the Plans tab is state machines, data models and netcode, all of
+which are diagrams before they are code — and every renderer for one is somebody else's code.
+Server-side was rejected on this same constraint: `mermaid-cli` needs Node and Puppeteer,
+which is a headless browser inside a tool whose whole virtue is the standard library.
 
 *Why this section exists:* the refinery refused to merge the mermaid MR because the constraint
 as written forbade it, and refused to accept the mayor relaying the operator's approval —
@@ -167,7 +188,11 @@ above it: check a change against every line here before you claim it is done.
   `paintRead()` in `app.js`). Where something still clips, the CSS rule says which of
   those is its recovery path — keep that comment true. A `.prose-box` is the far side of
   the first shape: it scrolls rather than clips, and carries `tabindex="0"` so that
-  scroll belongs to the keyboard too, not only to a wheel.
+  scroll belongs to the keyboard too, not only to a wheel. A **mermaid diagram** is the
+  first shape again rather than a fourth (gc-8v0): the picture is `role="img"` with a name
+  in a box the keyboard can scroll, and the **Diagram source** button under it is the
+  expander — which is also the answer for anything mermaid puts in an SVG `<title>`, since
+  that content is in the source too and the button is not a hover.
 - **Keyboard reachable, and visibly so.** Every interactive element is focusable and
   operable without a mouse, with a focus indicator. `:focus-visible` in `app.css` is the
   floor for anything nobody styled. Expanders carry `aria-expanded` and `aria-controls`, and
@@ -422,6 +447,21 @@ Other things not to erode:
   appends the plan as nodes afterwards, which is the seam. The **source toggle** is part of
   the same argument rather than a convenience: a renderer interprets somebody else's writing,
   so the unrendered text is always one press away.
+- **A mermaid fence is that same argument with somebody else's code inside it** (gc-8v0), and
+  it is why the vendoring in constraint 1 is allowed at all. Mermaid returns a **string of
+  SVG**, and SVG is markup with `<script>` in its vocabulary — so handing that string to
+  `innerHTML` would undo gc-cmk on the very tab gc-cmk was written for. Three layers instead,
+  in the "diagrams" section of `app.js`, and none is optional: mermaid's own
+  `securityLevel: "strict"` with `htmlLabels` off and its `bindFunctions` never called; then
+  **our** allowlist — `MMD_EL`/`MMD_AT`, a third list beside `PL_TAGS`/`PL_ATTRS` because it
+  is a different language in a different namespace with a different threat in it — which
+  parses that string as XML and *rebuilds* it with `createElementNS`, counting what it refused
+  and saying so on the page; then a **shadow root**, because a diagram's own `classDef` is
+  interpolated into a `<style>` element and an element allowlist cannot scope CSS, but the
+  browser can. A diagram that does not parse shows mermaid's error with its caret, in place,
+  with its source underneath, and the rest of the plan renders. Drawn diagrams are cached per
+  `(source, theme)` — mermaid bakes the palette into the SVG — so the 8s repaint clones a node
+  instead of re-running a layout engine, and the theme toggle asks for the other drawing.
 - `_file()` refuses paths that escape `static/`.
 
 ## Layout
@@ -441,6 +481,7 @@ Other things not to erode:
 | `backlog.py` | The `backlog` read: each rig's whole backlog with its structure intact — the epic hierarchy, the `blocks` edges, and why every closed bead closed. The Work tab's reads are all about this minute; this is the one a ceremony reads. Slowest cadence, biggest payload, trimmed hardest. Also owns the prose table behind `GET /api/bead` — the four long fields, kept beside the panel rather than in it — and `apply_write()`, which folds a bead the console just wrote into that cache so a save is visible before the next read lands. |
 | `history.py` | The `history` read: how the plan somebody is reading got to be what it says, and what was decided on the way. Two sources, kept apart on purpose — versions from `bd history` (Dolt's own record, and 99% redundant: 1030 entries and 5.5MB for a bead with two real versions, so the dedupe *is* the read), decisions from `bd comments`, because that is where a decision already lives and a comment survives the rewrite of the body that the version list beside it is recording. The second read in the console built on a LEASE, and for the same reason as the first: far too expensive for every plan in town on a cadence, and free when nobody is reading one. Owns the prose differ too — `difflib` on lines, with reworded lines drawn once with the changed words marked rather than twice in red and green. And it owns the payload budget, which is the second half of "no unbounded query": forty versions of five prose fields would be a megabyte on every eight-second poll, so each half of the read spends a character budget newest-first and says what it could not carry, rather than dropping a row and reporting a shorter history than the store holds. |
 | `graph.py` | The same beads, drawn: epic trees and the `blocks` graph as SVG, laid out in stdlib Python. Not a read — it takes what `backlog.py` has already trimmed and rides inside that panel, so the picture and the lists beside it can never be a cadence apart. The one place markup is generated on the server, which is why it does its own escaping. Its nodes are controls rather than boxes — focusable, named, and read out in full by `app.js` — because every title in here is clipped to a pixel budget. |
+| `static/vendor/` | The one piece of third-party code in the project: mermaid, pinned and hashed, plus its licence and the provenance chain in a README beside it. Loaded lazily by `app.js` on the first mermaid fence and never otherwise; served from here and never from a CDN. Read that README before adding anything to this directory — a second file in it is a design decision that needs a human. |
 | `static/index.html` | The whole page skeleton; every panel is an empty `<div id=…>`. The one exception to "static" is `<meta name="gt-dispatch">`, which the server fills in — see `_page()`. Note that the *second* loopback-only capability does NOT get a second marker: `run-latest` carries its answer in the `latest` read instead, which is exactly what that function's note asks for. |
 
 The **Plans tab** is the one view that is a document rather than a panel. It draws the same
@@ -451,11 +492,24 @@ beat that says when an agent revised it mid-read (gc-e71). Since gc-cmk that ren
 **markdown** — enough of it for an engineering document and no more: headings, emphasis,
 inline code, fenced blocks that keep their language, nested lists, tables, blockquotes,
 rules and links. Not in scope, and not by omission: HTML passthrough, footnotes, task
-lists and remote images. Diagrams in a plan are not drawn yet, but they are no longer
-*barred*: every renderer for one is a dependency, and the operator has since sanctioned
-vendoring one — see the carve-out under constraint 1, which that work is held to like any
-other vendored asset. gc-8v0 is the bead, and it depends on a fence keeping its info
-string, which is why `data-lang` is on the `<code>`.
+lists and remote images.
+
+**And a ```mermaid fence is a picture** (gc-8v0). That was the one thing gc-cmk left out —
+"every renderer for one is a dependency" — and the operator, who had already written a plan
+with a flowchart in it and got literal text back, decided the dependency was worth it under
+conditions. Those conditions are in constraint 1 above and the threat model is in the
+security section; what belongs here is what the tab does with it. It draws in the console's
+own palette rather than mermaid's, at the diagram's own size in a box that scrolls (a state
+machine squeezed to a phone's width is a thumbnail of a diagram, not a diagram), with a
+**Diagram source** button under every picture — because a drawing is the one thing on this
+tab a screen reader cannot read, and the plan-level Source toggle is a heavier move than
+"show me this one". A diagram that will not parse shows why, in place, with its source
+already open and no toggle, because a picture nobody can see is exactly when its text stops
+being optional. The five kinds the bead asked to confirm — flowchart, stateDiagram-v2,
+sequenceDiagram, erDiagram, classDiagram — all draw; nothing restricts the set, so whatever
+else the pinned version supports works too. All of it rests on a fence keeping its info
+string, which is why `planBlocks()` carries `lang` and why `data-lang` is still on the
+`<code>` in the source view.
 
 **It opens on the plans that are not closed, and that default is the feature** (gc-6z8). A
 town finishes most of what it plans — nineteen plans, two of them live, the first time this
@@ -498,7 +552,7 @@ be done to a bead — edit it, link it, mail an agent about it, approve it and s
 one block (`beadActs()`) drawn identically here and on the Board's pane, so neither tab can
 quietly grow a capability the other one lacks. `HOSTS[…].acts` is the only difference and it
 is only the wording.
-| `static/app.js` | Fetch, state, and all rendering. Vanilla JS, no framework. Nine lists drill a row down into the rest of what its read already carried; the shared half of that is the "expandable detail" section near the top — `state.open`, `expandRow()`, `detailGrid()`, `prose()`, `paint()`, `expander()`. Expansion keys are namespaced per panel, because one flat set would let a mail id and a rig name mean the same row. It also carries the console's **one renderer** — `planBlocks()`/`planNodes()` in the "plans" section, which turns an agent's `design` field into a document: markdown headings, emphasis, links, tables, blockquotes, rules, nested lists and fenced code that keeps its language, plus the caps headings and hanging-indent numbered states this town's agents were writing first. It is hand-rolled and stays hand-rolled (a markdown dependency breaks constraint 1) and it stays on the *client* (a second server-side markup generator is what `graph.py`'s header asks not to have). **It builds DOM nodes and never a string of markup** — see the next section. |
+| `static/app.js` | Fetch, state, and all rendering. Vanilla JS, no framework. Nine lists drill a row down into the rest of what its read already carried; the shared half of that is the "expandable detail" section near the top — `state.open`, `expandRow()`, `detailGrid()`, `prose()`, `paint()`, `expander()`. Expansion keys are namespaced per panel, because one flat set would let a mail id and a rig name mean the same row. It also carries the console's **one renderer** — `planBlocks()`/`planNodes()` in the "plans" section, which turns an agent's `design` field into a document: markdown headings, emphasis, links, tables, blockquotes, rules, nested lists and fenced code that keeps its language, plus the caps headings and hanging-indent numbered states this town's agents were writing first. It is hand-rolled and stays hand-rolled (a markdown dependency breaks constraint 1) and it stays on the *client* (a second server-side markup generator is what `graph.py`'s header asks not to have). **It builds DOM nodes and never a string of markup** — see the next section. The "diagrams" section below it is where the one vendored dependency lives: it loads mermaid on the first ```mermaid fence, rebuilds the SVG that comes back through its own allowlist, and puts it in a shadow root. |
 | `static/app.css` | Themes via `:root` custom properties + `:root[data-theme="light"]`. |
 | `start.sh` | Restart helper; `--lan` binds `0.0.0.0` and prints a tokenized URL. |
 
@@ -530,14 +584,18 @@ Two rules follow from that:
   "nothing written down" and not "not carried".
 - **Fixtures must match the real shape of `gt --json` output.** If you change what a renderer
   expects, change `demo.py` in the same commit.
-- **Two prose fixtures are the plan renderer's test suite, and neither is decoration.**
+- **Three prose fixtures are the plan renderer's test suite, and none is decoration.**
   `ba-30` is the shape agents were writing before markdown — caps headings, numbered states
   with hanging indents, a fenced fragment — and it is what catches a markdown change that
   quietly breaks an existing plan. `ba-34` is the markdown one, and its last section is the
   **security** case: it quotes `<script>alert(1)</script>` and a `javascript:` link, both of
-  which must arrive on the page as visible text. Open the Plans tab in `--demo` and read
-  that section after touching anything in the renderer. A page that can dispatch work has
-  no business taking that check on trust, and the fixture is the only place it lives.
+  which must arrive on the page as visible text. `ma-12` is the **diagram** one (gc-8v0):
+  all five mermaid kinds, one that deliberately does not parse — which must say so in place
+  while everything around it still renders — and its own security pair, two node labels that
+  may not become markup or a handler. Open the Plans tab in `--demo` and read those sections
+  after touching anything in the renderer, in **both** themes, since a diagram is drawn per
+  theme rather than styled by CSS. A page that can dispatch work has no business taking any
+  of that on trust, and the fixtures are the only place these checks live.
 
 When you do have a town, check a change against real `gt` output too — demo fixtures are the
 happy path, and the real CLI is messier than they suggest.
