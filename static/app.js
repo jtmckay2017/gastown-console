@@ -5924,7 +5924,7 @@ function rvMessage(b) {
   const said = qInHand();
   const what = [notes.length ? `left ${notes.length} note${notes.length === 1 ? "" : "s"} `
     + "on it, each quoting the passage it is about" : "",
-  said.length ? `answered ${said.length} of its open question${said.length === 1 ? "" : "s"}`
+  said.length ? `answered ${said.length} open question${said.length === 1 ? "" : "s"} on it`
     : ""].filter(Boolean).join(" and ");
   const out = [`I have read the plan on ${b.id} in the Gas Town console and ${what}. The `
     + "same notes and answers are recorded on the bead's comments.", ""];
@@ -6033,8 +6033,14 @@ const Q_REC = /^\s*[-*]?\s*recommend(?:s|ed|ation)?\s*[:\-—]\s*(.*)$/i;
     question is keyed, when an answer is matched back to one, and nowhere else. */
 const qFlat = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 /** A question's identity: which field it was asked in, and what it asks. Not its position
-    — see the header. The separator is a character no plan can contain. */
-const qKey = (field, ask) => `${field || ""}\u0001${qFlat(ask)}`;
+    — see the header.
+
+    The key goes into an attribute and comes back out of a CSS selector, so it is made of
+    printable characters — a control character survives both in practice and is a parse
+    error in the letter of neither spec. `::` needs no escaping and cannot make two
+    different questions collide, because the field is one of PLAN_FIELDS' five words and
+    the whole key is only ever compared, never split. */
+const qKey = (field, ask) => `${field || ""}::${qFlat(ask)}`;
 const qState = () => state.answers;
 
 /* ---- reading a question ---- */
@@ -6215,7 +6221,7 @@ function qBlocks(blocks, field) {
 const Q_PARSED = new Map();
 
 function qFrom(text, field) {
-  const k = `${field || ""}\u0001${text}`;
+  const k = `${field || ""}::${text}`;
   if (Q_PARSED.has(k)) return Q_PARSED.get(k);
   const out = [];
   const walk = (list) => list.forEach((b) => {
