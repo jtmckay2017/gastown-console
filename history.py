@@ -88,6 +88,7 @@ import time
 
 import answers
 import beads
+import respond
 import review
 
 # The fields a plan is actually written in, named the way the Plans tab names them
@@ -441,6 +442,19 @@ REVIEW = review.MARK
 # question is never "what did he say", it is "what else was on the table" — which is the
 # gap gc-tmj was filed about, and the reason the options travel in the record.
 ANSWERED = answers.MARK
+# ...and the fifth kind, from respond.py: the console's own record of who was sent to
+# answer a review, and why that role (gc-v9x). Restated-by-import like the two above it
+# rather than typed out like APPROVAL, but for the weaker of the two reasons — nothing
+# here parses the body back, it only recognises the prefix — so it is imported simply
+# because respond.py already owns the string and a second copy of a marker is the
+# divergent-copies failure this town keeps paying for (hq-m2p).
+#
+# It belongs in this list because "the plan says so" is gc-v9x's first acceptance
+# criterion and this is where that happens: a review that quietly spawned work is worse
+# than one that waited, so the dispatch is a row in the same list as the review that
+# caused it, directly under it, in the order the two were written.
+RESPONSE = respond.MARK
+RESPONSE_FAILED = respond.FAIL_MARK
 
 # How much of a comment a RETRACTION signal has to appear in. A retraction announces
 # itself: every one this town has written opens with the word — "CORRECTION to my
@@ -494,6 +508,10 @@ def _classify(text, notes, said):
         return "closure", CLOSURE
     if head.startswith(CLOSURE_FAILED):
         return "closure-failed", CLOSURE_FAILED
+    if head.startswith(RESPONSE):
+        return "response", RESPONSE
+    if head.startswith(RESPONSE_FAILED):
+        return "response-failed", RESPONSE_FAILED
     for kind, pattern in SIGNALS:
         # A decision can be stated anywhere in a comment — "REJECTED: freezing all three
         # at once" three paragraphs down is still the decision. A retraction may only be

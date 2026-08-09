@@ -149,9 +149,9 @@ is the progress of a build they just started.
 so no read path can shell out — or touch a real transcript, or a real tmux socket, or a real
 beads repo — with fixtures loaded.
 
-**Writes are the other shape and they are allowed to block.** `POST /api/mail`, the six bead
-writes (`edit.py`, `review.py`, `answers.py`, `close.py`) and the dispatch (`dispatch.py`)
-call `gt`/`bd` on the request thread on
+**Writes are the other shape and they are allowed to block.** `POST /api/mail`, the seven
+bead writes (`edit.py`, `review.py`, `answers.py`, `close.py`, `respond.py`) and the
+dispatch (`dispatch.py`) call `gt`/`bd` on the request thread on
 purpose. A write happens when somebody presses a button, it is one call rather than a poll, and
 it has to be synchronous: the operator is owed an answer about whether it landed, and a write
 queued onto the scheduler could not give one — it would be exactly the fire-and-forget the
@@ -173,8 +173,8 @@ failed" about a dispatch that actually ran, so on a timeout it says it does not 
 than guessing at the cheaper-sounding half.
 
 Every place that spawns a subprocess (`refresh()`, `send_mail()`, `edit.py`, `review.py`,
-`answers.py`, `close.py`, `dispatch.py`, `latest.py`, and `panes.py`/`beads.py` beneath
-them) is demo-guarded. Keep it that way.
+`answers.py`, `close.py`, `respond.py`, `dispatch.py`, `latest.py`, and `panes.py`/`beads.py`
+beneath them) is demo-guarded. Keep it that way.
 
 ## Hard constraint 3: nothing is reachable by mouse only
 
@@ -276,6 +276,7 @@ unfinished feature.
 | `bead-review` | `bd comment` — a human's markup of a plan, each note quoting its passage | `review.py` | anywhere |
 | `plan-answer` | `bd comment` — a human's answers to the questions a plan asks, each carrying its options | `answers.py` | anywhere |
 | `bead-close` | `bd comment`, then `bd close --reason` — one plan, filed as one of four kinds of closure | `close.py` | anywhere |
+| `plan-respond` | `bd comment` — who was sent to answer a review, why that role, and the work order they were sent | `respond.py` | anywhere |
 | `dispatch` | `bd comment`, then `gt sling` | `dispatch.py` | **the loopback only** |
 | `run-latest` | `git fetch`, `git merge --ff-only`, then the rig's declared steps | `latest.py` | **the loopback only** |
 
@@ -331,6 +332,70 @@ is in the Plans tab section below rather than here because it is not about the e
 all: **a closed plan may still be the document somebody needs, so closing must not mean
 hiding.** A close button wired straight to `bd close` would have shipped the bug it was
 asked to fix.
+
+**The ninth row closes the planning loop, and WHERE IT SITS IN THIS TABLE IS THE WHOLE
+DESIGN** (gc-v9x). The operator, an hour after sending his first review: *"when i submit a
+set of comments it should auto dispatch to whatever role is best suited to spin up a
+response, including any new open questions"*. He was right that nothing did. A review
+posted a comment and mailed whoever was in the To box — in practice the mayor — and no
+agent watched for it; everything else on the Plans tab had a mechanism and the *response*
+did not.
+
+So `plan-respond` appends ONE comment saying who was sent to answer the review, why that
+role, and the work order they were sent. It is in this table rather than beside the two
+loopback-only rows for `bead-review`'s reasons exactly — append-only, no field a plan is
+written in, the same two checks — and it is there **because it does not sling**, which is
+the argument rather than a detail of it.
+
+The obvious build was to reuse `dispatch` and put "please only revise the plan" in the
+message. That is the bug this bead was filed *about*. Two hours before it was written a
+polecat picked up zombie-prototype-zj3 and began implementing a decision the operator had
+not made — "why did it start before it was planned?" — which is hq-y1te, a P0 that was
+still OPEN when this shipped. `gt sling` hooks the bead and attaches `mol-polecat-work`,
+whose steps are branch, implement, test, submit; a sentence asking it not to would lose,
+and hq-y1te says why in one line: *the bead's text already said nothing built until he
+picks, and that did not stop anything, because prose is not a mechanism.*
+
+Mail is a mechanism. It wakes an agent and hands it a message; it does not hook a bead,
+attach a formula, spawn a polecat or make anything dispatchable. So "the response is a
+revised plan, not code" and "a bead awaiting the owner is not implemented as a side
+effect" are **structural** here rather than asked for politely — there is no path from
+this endpoint to an implementation, whatever the responder makes of the message. Two more
+reasons, either sufficient on its own: `dispatch` is loopback-only and permanently so, and
+the operator reads plans on a phone, so a responder built on it would silently do nothing
+for every review written from the sofa; and gc-ljj already settled that the wake after a
+review is `POST /api/mail`, posted separately and second, so waking an agent stays the one
+write that has ever meant that. This module picks, records and writes the letter. It sends
+nothing.
+
+What is asked-for rather than enforced is the scope itself, and `respond.py`'s header says
+so out loud: it is prose in a message, and prose is not a mechanism. What makes that
+acceptable *here* and not in hq-y1te is that nothing on this path can dispatch, so there is
+no formula pulling the other way. If hq-y1te lands, its gate applies on top and the work
+order says so in its own words rather than leaving a responder to guess which document
+wins.
+
+**The role rule is deliberately dull**, because the bead asked for the simplest defensible
+one: the agent holding the bead if the `status` read says it is running, else the rig's
+witness, else the mayor — which is also the answer for a town-level bead, since the town
+has no rig and no polecats. If none of them is up, nothing is recorded and nothing is
+claimed: the refusal names who it would have picked and says the review is safe, because a
+review that looked sent and reached nobody is the failure this row exists to end.
+Classifying the *note* was considered and rejected. gc-v9x lists four kinds of review that
+want different responders, and this console cannot tell them apart — there is no model here
+and constraint 1 says there will not be one, so it would be a word-matcher choosing who
+gets woken. `close.py` makes that bargain and gets away with it because its guess is shown,
+corrected in a select, and only then filed; a guess about the ADDRESS is spent the instant
+Send is pressed, and all four kinds resolve to the same instruction anyway. The one
+distinction from that list that changes the address is town-versus-rig, and it is in the
+rule. The operator overrides it by typing one, bounded exactly like a dispatch target —
+an address the `status` read carried — and the record says which of the two it was.
+
+**One pass, one dispatch.** Five notes on a plan is one job; five polecats arguing about
+one document is a mess. The record is written BEFORE the mail, exactly as `dispatch.py`
+records an approval before it slings and for the same reason, and if the mail then fails
+the front end posts back with `phase: "failed"` so the bead says nobody was woken. A trail
+that claims somebody was woken when nobody was is worse than no trail.
 
 **All six writes are on both surfaces, `dispatch` and `bead-close` included** (gc-d6t,
 gc-43d), out of one block — `beadActs()`. gc-e71 left the approval on the Board only, on the reasoning that approving
@@ -416,12 +481,15 @@ touch any of it. Four guards hold it up and **none of them is optional**:
 
 **Permanently out of scope, and not by omission:** auto-approve, batch approve, approve on a
 timer, or any dispatch triggered by a condition rather than a human pressing a button for one
-bead. This town spent 2026-08-07 cataloguing threshold-triggered destructive actions (hq-y89,
+bead. `plan-respond` (the ninth row) is not an exception to this and should not be read as
+one: it fires when a human presses Send on one plan's review, it writes a comment, and the
+thing it wakes is woken by mail — it never reaches `gt sling`, and nothing in it can make a
+bead dispatchable. If it ever grows a sling, it grows all four guards above with it. This town spent 2026-08-07 cataloguing threshold-triggered destructive actions (hq-y89,
 hq-97l, hq-g7g); hq-ayx is the finding that ties them together, and a timer that slings would
 contradict it directly.
 
 Three properties hold for every bead write — `edit.py`'s three, `review.py`'s one,
-`answers.py`'s one, `close.py`'s one and `dispatch.py`'s one alike —
+`answers.py`'s one, `close.py`'s one, `respond.py`'s one and `dispatch.py`'s one alike —
 and a change that breaks any of them is wrong:
 
 - **It can only touch a bead the console has already drawn.** `edit.apply()` and
@@ -431,7 +499,9 @@ and a change that breaks any of them is wrong:
   `--demo` the repo list handed in is empty, so a demo write has no path to a database even in
   principle. A dispatch is bounded twice over: its *destination* has to be an agent address or
   rig name the `status` read actually carried, so it cannot hand work to something nobody told
-  the console about either.
+  the console about either — and `respond.py` bounds a typed responder the same way, off the
+  same read, because an address the console has never been told about is one it has no
+  business naming in a permanent record, still less waking.
 - **It cannot silently overwrite an agent.** Every edit carries what the console had for each
   field it writes; `edit.py` re-reads the bead from the store and refuses the whole write if
   any of them moved, naming the field and showing both versions. It is per field rather than per
@@ -491,7 +561,7 @@ Other things not to erode:
 - Binding off localhost auto-generates a token (`--token`, or `--no-auth` to opt out). The token
   is a speed bump, not authentication; the README correctly points people at Tailscale/WireGuard.
   That is exactly why the console **drops a capability** rather than trusting the token when it
-  is bound past the loopback: reads and the six bead writes stay, `dispatch` goes. Startup says
+  is bound past the loopback: reads and the seven bead writes stay, `dispatch` goes. Startup says
   which of the two consoles you are running, out loud, in the banner.
 - `_page()` fills one named marker into `index.html` and nothing else fills anything anywhere.
   It is there so the loopback-only rule can be *inspected* rather than believed — a control
@@ -569,6 +639,7 @@ Other things not to erode:
 | `answers.py` | The seventh write, and `review.py`'s twin: one `bd comment` carrying the operator's answers — the question, the options that were offered, the one taken, and whatever he wrote instead. Owns that record's FORMAT (parsed back in `history.py`) and every bound on it. It knows nothing about how a question is written down; it is handed the question as a string the front end already read. It mails nothing. |
 | `close.py` | The eighth write, and the one this document used to say would never exist (gc-43d). Owns four things: the FORMAT a closure is filed in (the kind on the first line of `close_reason`, read back here and in `app.js`'s `planStanding()` — the one format in this project parsed in two languages, and named at both ends); the reading pass that answers "you mean this was superseded by ba-40" without an agent and says which word it went on; the four checks around the write; and the decision record that puts a closure in the decisions view beside every other decision. Read its header before changing what a kind means — the DEFAULT is the half that matters, and it errs toward showing. |
 | `review.py` | The sixth write, and the smallest: one `bd comment` carrying a human's review of a plan, each note quoting the passage it is about. Owns the record's FORMAT — written here, parsed back in `history.py`, which is why that is an import and not a second copy of a marker — and every bound on what a note may say. It mails nothing: the send beside it is `POST /api/mail`, unchanged and posted second. |
+| `respond.py` | The ninth write, and the one that closes the planning loop (gc-v9x): who answers the review that was just recorded. Owns three things and nothing else — the ROLE RULE (assignee if it is running, else the rig's witness, else the mayor, else a refusal that says so out loud), the WORK ORDER that rule's answer is sent (`SCOPE`, written once and carried in both the record and the mail), and the record's FORMAT, recognised back in `history.py`. It sends nothing: the wake is `POST /api/mail`, unchanged and posted second, exactly as `review.py`'s is. It never slings, and that is the whole safety argument rather than an omission — read its header before you reach for `dispatch.py` here. |
 | `dispatch.py` | The fifth write, and the only one that *starts* something: approve a plan, record the approval, `gt sling`. Loopback only. Owns all four guards and its own `gt` invocation, because `gt sling` answers in prose rather than JSON and a write wants its failure text. Read its header before changing a line of it — every paragraph in there is a decision somebody already argued through. |
 | `latest.py` | The `latest` read and the `run-latest` write: what each rig declares "the latest, running" means, and the detached runner that does it. Loopback only. The one write that does not block on its own work — the job is a second process, in its own session, with its state on disk, which is what lets the console's own rig restart the console and still have the finished run to show afterwards. Owns the fast-forward safety for every rig, because that is the part nobody should be writing twice. |
 | `flight.py` | The `flight` read: every bead that is neither open nor closed, and who holds it. `gt ready` drops a bead the moment it is picked up and no `gt` read carries an agent's work, so this is the only answer to "what is being worked on". One `bd list` per beads repo in town. |
@@ -716,6 +787,25 @@ the agent. Four things about it are decisions rather than implementation:
 A recorded review turns up in the decisions list below as well as in place, which is the
 connection gc-tmj's view was for: a comment that changed the plan IS a decision.
 
+**And the review is answered by somebody, without the operator picking who** (gc-v9x).
+Sending was the last manual link in the loop: he wrote the notes, and then had to know
+which agent to type into a To box, and whether it was awake. Now the same Send does three
+things instead of two — record the notes, record who is being sent to answer them and why,
+then wake that agent — and the To box starts EMPTY, with the rule printed under it. Leaving
+it empty means "you choose"; typing an address still wins, and the record says which of the
+two it was. What the responder is asked for is on the page above the button in words
+(a revised plan, a structured question rather than a guess, no code, approval still a
+separate press), because a review that silently spawns work is worse than one that waits.
+Two things the tab does with this are not obvious. The **unanswered question count** for
+this plan travels in the work order, taken off the same cross-plan list the index draws
+from, so a responder cannot read the operator's silence on four open decisions as
+agreement — that is precisely how zombie-prototype-zj3 got built. And the send **fails
+loudly in both halves**: the console never has more than one record in flight, so a mail
+that does not go leaves a second entry on the bead saying nobody was woken, and pressing
+Send again addresses the same responder with the same work order rather than quietly
+choosing afresh. The rule itself, and why it is not cleverer than it is, is in the security
+section above and in `respond.py`'s header.
+
 **And a question in a plan can be answered where it is asked** (gc-cgp). The operator:
 *"is it possible to have specific question as the typical agent formula where its multiple
 choice and open text open… i like when agents recommend options in there multi choice as
@@ -792,7 +882,7 @@ be done to a bead — edit it, link it, mail an agent about it, approve it and s
 one block (`beadActs()`) drawn identically here and on the Board's pane, so neither tab can
 quietly grow a capability the other one lacks. `HOSTS[…].acts` is the only difference and it
 is only the wording.
-| `static/app.js` | Fetch, state, and all rendering. Vanilla JS, no framework. Nine lists drill a row down into the rest of what its read already carried; the shared half of that is the "expandable detail" section near the top — `state.open`, `expandRow()`, `detailGrid()`, `prose()`, `paint()`, `expander()`. Expansion keys are namespaced per panel, because one flat set would let a mail id and a rig name mean the same row. It also carries the console's **one renderer** — `planBlocks()`/`planNodes()` in the "plans" section, which turns an agent's `design` field into a document: markdown headings, emphasis, links, tables, blockquotes, rules, nested lists and fenced code that keeps its language, plus the caps headings and hanging-indent numbered states this town's agents were writing first. It is hand-rolled and stays hand-rolled (a markdown dependency breaks constraint 1) and it stays on the *client* (a second server-side markup generator is what `graph.py`'s header asks not to have). **It builds DOM nodes and never a string of markup** — see the next section. The "diagrams" section below it is where the one vendored dependency lives: it loads mermaid on the first ```mermaid fence, rebuilds the SVG that comes back through its own allowlist, and puts it in a shadow root. The section under that is the review (gc-ljj): one flattener (`rvIndex`) that both takes a quote and finds it again, the three placements a note can end up in, and note cards built through the same `pel()` allowlist as the plan — because a note round-trips through the database and comes back untrusted. And the section under THAT is the questions (gc-cgp): `qBlocks()`, the console's only definition of what a question in a plan IS — a recognition pass over blocks `planBlocks()` already produced rather than a branch inside it, which is what lets the same code read a snippet from a plan nobody has open for the cross-plan list, with no second parser anywhere and none on the server. The cards it draws go through `pel()` for the review's reason twice over: the question and every option are an agent's words, on controls, on a page that can dispatch. `planStanding()` is over in the plans section and is the other end of `close.py`'s format (gc-43d) — the one place in this project a format is parsed in two languages, which is why it is a single anchored regex and is named at both ends. |
+| `static/app.js` | Fetch, state, and all rendering. Vanilla JS, no framework. Nine lists drill a row down into the rest of what its read already carried; the shared half of that is the "expandable detail" section near the top — `state.open`, `expandRow()`, `detailGrid()`, `prose()`, `paint()`, `expander()`. Expansion keys are namespaced per panel, because one flat set would let a mail id and a rig name mean the same row. It also carries the console's **one renderer** — `planBlocks()`/`planNodes()` in the "plans" section, which turns an agent's `design` field into a document: markdown headings, emphasis, links, tables, blockquotes, rules, nested lists and fenced code that keeps its language, plus the caps headings and hanging-indent numbered states this town's agents were writing first. It is hand-rolled and stays hand-rolled (a markdown dependency breaks constraint 1) and it stays on the *client* (a second server-side markup generator is what `graph.py`'s header asks not to have). **It builds DOM nodes and never a string of markup** — see the next section. The "diagrams" section below it is where the one vendored dependency lives: it loads mermaid on the first ```mermaid fence, rebuilds the SVG that comes back through its own allowlist, and puts it in a shadow root. The section under that is the review (gc-ljj): one flattener (`rvIndex`) that both takes a quote and finds it again, the three placements a note can end up in, and note cards built through the same `pel()` allowlist as the plan — because a note round-trips through the database and comes back untrusted. And the section under THAT is the questions (gc-cgp): `qBlocks()`, the console's only definition of what a question in a plan IS — a recognition pass over blocks `planBlocks()` already produced rather than a branch inside it, which is what lets the same code read a snippet from a plan nobody has open for the cross-plan list, with no second parser anywhere and none on the server. The cards it draws go through `pel()` for the review's reason twice over: the question and every option are an agent's words, on controls, on a page that can dispatch. `planStanding()` is over in the plans section and is the other end of `close.py`'s format (gc-43d) — the one place in this project a format is parsed in two languages, which is why it is a single anchored regex and is named at both ends. `sendFromPane()` is where a review pass actually goes out (gc-v9x): three records and a mail, in that order, each one flagged on the form so a failure at any step never writes an earlier one twice — and `qStillOpen()` beside the questions, which counts what this plan still asks off the same cross-plan list the index draws, so the responder is told what the operator has not decided. Who responds is decided on the SERVER and nowhere here; this file asks, and prints the answer. |
 | `static/app.css` | Themes via `:root` custom properties + `:root[data-theme="light"]`. |
 | `start.sh` | Restart helper; `--lan` binds `0.0.0.0` and prints a tokenized URL. |
 
@@ -848,6 +938,17 @@ Two rules follow from that:
   is what proves a note does not go looking for itself in the wrong field), and one whose
   passage is no longer in the plan at all — the STALE case, which is the thing gc-ljj is
   most explicit about and is otherwise unreachable without a town.
+- **`ba-34` carries the RESPONSE to that review too** (gc-v9x), directly under it, a minute
+  later, which is the order the two are written in and the order they have to read in. It
+  is written by `respond.render()`, and the sentence saying WHY that role comes out of
+  `respond.pick()` run against the `status` fixture rather than being typed — so a change
+  to the rule shows up here as a fixture that says something else, instead of one quietly
+  agreeing with the old rule. In this town `ba-34` has no assignee and `billing_api`'s
+  witness is in session, which is rule 2; `wp-120` is assigned to a polecat that IS running
+  and `mobile_app` has nothing up at all, so the other two branches are one POST away in
+  demo. And the whole chain is checkable with no town: review, respond, mail (which `--demo`
+  refuses, on purpose), and the `phase: "failed"` record that follows a refused mail — all
+  four land in the decisions list under the plan.
 - **The questions fixture is on `wp-120`, and its answer is in the `history` one** (gc-cgp),
   for the same reason the review's is: an answer IS a comment. Two ```question fences with
   options and a recommendation — one recommendation written as a number, the other as the

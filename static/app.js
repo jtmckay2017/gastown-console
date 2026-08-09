@@ -2811,7 +2811,13 @@ function openForm(kind, hostName = "board") {
     const subject = notes.length && said.length ? `Review of ${b.id} — ${b.title}`
       : said.length ? `Answers on ${b.id} — ${b.title}`
         : notes.length ? `Review of ${b.id} — ${b.title}` : `${b.id} — ${b.title}`;
-    fields = { to: b.assignee || "", subject,
+    // A review send starts with To EMPTY on purpose (gc-v9x). The assignee is the right
+    // guess for a plain mail and the wrong one here: the console's rule already prefers
+    // the assignee when it is RUNNING, and prefilling the box would turn every send into
+    // "the operator named this address" — a dead polecat's address, silently, for every
+    // plan whose author has been nuked. Empty means "you choose", and the rule is printed
+    // under the box rather than left to be discovered.
+    fields = { to: notes.length || said.length ? "" : b.assignee || "", subject,
       message: notes.length || said.length ? rvMessage(b) : "" };
   }
   state.form = {
@@ -2853,6 +2859,17 @@ function openForm(kind, hostName = "board") {
     // failed, exactly as `recorded` does for the notes.
     answers: kind === "mail" && hostName === "plans" ? qInHand().map((a) => ({ ...a })) : [],
     answered: false,
+    // How many questions this plan still asks after the pass above is recorded, taken
+    // when the form opens for the same reason the notes and the answers are: this form is
+    // a snapshot of one review pass, and the count travels in the work order the responder
+    // is sent (gc-v9x). `dispatched` is `recorded`'s twin one more time — a mail that
+    // failed must not write a second dispatch record onto the bead.
+    open: kind === "mail" && hostName === "plans" && b
+      ? qStillOpen(b.rig, b.id, qInHand()) : 0,
+    dispatched: false,
+    respondedTo: "",
+    order: "",
+    failedNoted: false,
     // Set by the server's own refusal, never guessed at here: a repeat approval, a bead
     // already on a hook, a bead with no plan on it at all.
     reasons: [],
@@ -3036,13 +3053,21 @@ function mailForm(m, f) {
   return `
     <h3 class="pane-title">${esc(title)}</h3>
     <div class="pane-id"><span class="mono">${esc(f.id)}</span> ${esc(b.title || "")}</div>
-    ${n || a ? `<p class="form-hint">Two things happen when you press Send, in this order:
+    ${n || a ? `<p class="form-hint">Three things happen when you press Send, in this order:
       the ${esc(what)} below ${n + a === 1 ? "is" : "are"} recorded on
       ${esc(f.id)} as ${n && a ? "two comments" : "one comment"}, each carrying the
       ${n && a ? "passage or the question" : n ? "passage" : "question and the options"}
       it is about — so ${n + a === 1 ? "it stays" : "they stay"} on the plan and in its
-      decision record — and then this mail wakes the agent. Editing the message changes
-      the covering letter, not what is recorded.</p>
+      decision record — then the console records who it is sending to answer the review
+      and why that role, and then this mail wakes them. Editing the message changes
+      the covering letter, not what is recorded and not what the responder is asked to
+      do.</p>
+      <p class="form-hint">What the responder is asked for is a REVISED PLAN — revise the
+      design, say where a note settles something, and ask a structured question rather
+      than guess. It is not asked to write code, and mail cannot put this bead on a hook,
+      so nothing here starts an implementation. Approving the plan is still a separate
+      press.${f.open ? ` ${f.open} question${f.open === 1 ? "" : "s"} on this plan
+      ${f.open === 1 ? "is" : "are"} still unanswered, and the responder is told so.` : ""}</p>
       <ul class="rv-sending">${f.notes.map((x) => `<li><span class="rv-sending-where">${
   esc(x.label || "The plan")}</span>${x.quote ? `<span class="rv-sending-q">“${
   esc(x.quote.length > 120 ? `${x.quote.slice(0, 120)}…` : x.quote)}”</span>` : ""}
@@ -3051,8 +3076,13 @@ function mailForm(m, f) {
     : `<p class="form-hint">Mail wakes the agent it is addressed to. Say what you want
       drafted or changed; the bead id travels with it, so it can write the plan onto the
       bead and you will see it here on the next read.</p>`}
-    ${formField("to", "To", "An agent's address.",
-    { value: f.fields.to, list: "agent-addresses", placeholder: "rig/polecats/name" })}
+    ${formField("to", "To", n || a
+    ? "Leave this empty and the console picks: the agent holding this plan if it is "
+      + "running, then this rig's witness, then the mayor. Type an address to send it "
+      + "somewhere else — the record says which of the two it was."
+    : "An agent's address.",
+    { value: f.fields.to, list: "agent-addresses",
+      placeholder: n || a ? "empty — the console will choose" : "rig/polecats/name" })}
     ${formField("subject", "Subject", "", { value: f.fields.subject })}
     ${formField("message", "Message", "The goal, or the feedback.",
     { rows: 8, value: f.fields.message })}
@@ -3661,9 +3691,17 @@ function formFails(reason) {
     write, and this is a second door onto it rather than a second write. The bead travels
     in the body so the agent knows which plan it is being asked about. */
 async function sendFromPane(f) {
-  const to = f.fields.to.trim(), subject = f.fields.subject.trim();
-  const message = f.fields.message.trim();
-  if (!to || !subject || !message) return void formFails("To, subject and message are all required.");
+  let to = f.fields.to.trim();
+  const subject = f.fields.subject.trim();
+  let message = f.fields.message.trim();
+  // A review send may leave To empty: the console picks the responder (gc-v9x), and the
+  // pick comes back from the server below. Everything else still needs an address, because
+  // a plain mail is the operator choosing who to wake and there is nothing to choose from.
+  const picks = !!(f.notes.length || f.answers.length);
+  if ((!to && !picks) || !subject || !message) {
+    return void formFails(picks ? "Subject and message are both required."
+      : "To, subject and message are all required.");
+  }
   f.busy = true; f.err = ""; f.msg = "Sending…";
   paintForm();
   // The answers, first of the three (gc-cgp). They are the most consequential thing in
@@ -3724,6 +3762,48 @@ async function sendFromPane(f) {
     state.review.notes = [];
     load(true);
   }
+  // The third of the three, and the one that closes the loop (gc-v9x): who answers this.
+  // It runs AFTER the two records and BEFORE the mail, which is the only order that reads
+  // correctly afterwards — the record it writes says the notes were recorded "just now"
+  // and names the responder the mail is about to wake. It is also the step that decides
+  // the address, so nothing can be sent until it has answered.
+  if (picks && !f.dispatched) {
+    let j = null;
+    try {
+      const r = await fetch("/api/plan-respond", { method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rig: f.rig, id: f.id, target: to,
+          notes: f.notes.length, answers: f.answers.length, open: f.open }) });
+      j = await r.json();
+    } catch (e) {
+      f.busy = false;
+      return void formFails(`The console could not reach the server — ${e.message}. `
+        + "Nobody has been sent to answer this and no mail has gone; what you have already "
+        + "recorded on the bead stays recorded. Press Send again.");
+    }
+    if (!j || !j.ok) {
+      f.busy = false;
+      return void formFails(`${(j && j.error) || "The console could not work out who "
+        + "should answer this."} Nothing was sent.`);
+    }
+    f.dispatched = true;
+    f.respondedTo = j.target;
+    f.order = j.brief;
+    load(true);
+  }
+  // Applied here rather than inside the block above, so that a SECOND press after a
+  // failed mail addresses the same responder and carries the same work order. The record
+  // on the bead names one agent; a retry that quietly went somewhere else — or, with the
+  // box left empty, nowhere at all — would make that record wrong. The work order is
+  // appended to whatever the operator wrote rather than merged into the box, for the
+  // reason the hint above the box gives: the covering letter is theirs to edit, and what
+  // the responder is ASKED to do is the console's, and is the same words that went onto
+  // the bead. A responder reading only its inbox and a reader reading only the plan are
+  // looking at one request, not two.
+  if (picks && f.dispatched) {
+    to = f.respondedTo;
+    message = `${message}\n\n${f.order}`;
+  }
   try {
     const r = await fetch("/api/mail", { method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -3739,13 +3819,25 @@ async function sendFromPane(f) {
     const are = (f.recorded ? f.notes.length : 0) + (f.answered ? f.answers.length : 0) > 1
       ? "are" : "is";
     if (!j.ok) {
+      // The bead now says a response was dispatched to somebody nobody woke. Left alone
+      // that record would be a lie of exactly the kind gc-v9x is about, so it gets a
+      // second entry saying so — dispatch.py's FAIL_MARK, one endpoint along. It is
+      // fire-and-report: the send already failed and a failure to record the failure is
+      // not something a second red box helps with, so it is folded into this one.
+      // Once per dispatch record, not once per press: the bead already says nobody was
+      // woken, and a second identical entry is a second permanent Dolt commit saying
+      // what the first one said.
+      const also = f.dispatched && !f.failedNoted ? await respondFailed(f, j.error) : "";
       return void formFails(`${j.error || "The send failed and said nothing about why."}${
         kept ? ` Your ${kept} ${are} recorded on ${f.id} and will not be written again — `
           + "this is only the mail that did not go, so nobody has been woken about it "
-          + "yet." : ""}`);
+          + "yet." : ""}${also}`);
     }
     const h = formHost();
     h.say(`Sent to ${to}. It will wake and read ${f.id}.`
+      + (f.respondedTo ? ` ${f.respondedTo} was sent to answer the review — that is `
+        + `recorded on ${f.id} too, with why that role and what it was asked for: a `
+        + "revised plan, not code." : "")
       + (kept ? ` The ${kept} ${are} recorded on the bead, each with the passage or the `
         + "question it is about." : ""), false);
     state.form = null;
@@ -3755,6 +3847,28 @@ async function sendFromPane(f) {
     f.busy = false;
     formFails(`The console could not reach the server — ${e.message}. Nothing was sent.`);
   }
+}
+
+/** The second half of recording the dispatch before the mail (gc-v9x): the mail did not
+    go, so the bead is told that nobody was woken. Returns the sentence to add to the
+    failure already on screen — never throws, and never turns into a second error, because
+    the operator's problem is the send that failed and this is bookkeeping underneath it. */
+async function respondFailed(f, why) {
+  try {
+    const r = await fetch("/api/plan-respond", { method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rig: f.rig, id: f.id, phase: "failed",
+        reason: String(why || "the mail did not go and said nothing about why") }) });
+    const j = await r.json();
+    if (j && j.ok) {
+      f.failedNoted = true;
+      load(true);
+      return ` The bead already says a response was dispatched to ${f.respondedTo}, so it `
+        + "now also says nobody was woken for it.";
+    }
+  } catch { /* the sentence below covers this too — there is nothing else to try */ }
+  return ` The bead says a response was dispatched to ${f.respondedTo} and the console `
+    + "could not add that nobody was woken — say so there yourself, or press Send again.";
 }
 
 /* ---- wiring ---- */
@@ -7142,6 +7256,22 @@ function qWaiting() {
     loading: p.loading, error: p.error };
 }
 
+/** How many questions THIS plan still asks that nobody has answered — counting the pass
+    about to be sent as answered, because it is about to be.
+
+    It is read off the same cross-plan list the index draws from rather than off the
+    document, so it is the same arithmetic the operator can see above the plan and cannot
+    disagree with it. It travels in the response dispatch (gc-v9x) for one reason: an
+    agent asked to revise a plan around four decisions the owner has not made must not
+    read the silence as agreement — which is exactly how zombie-prototype-zj3 got built.
+    Zero is an honest answer here; so is zero because the read has not landed, which is
+    why respond.py words it as a count of what the console knows about. */
+function qStillOpen(rig, ident, answering) {
+  const now = new Set((answering || []).map((a) => qFlat(a.ask)));
+  return qWaiting().rows.filter(
+    (r) => r.rig === rig && r.id === ident && !now.has(qFlat(r.ask))).length;
+}
+
 /* How many rows the list draws before it says how many more there are. A list of
    decisions is only useful if it can be cleared, and a hundred of them is a backlog
    rather than five minutes on a sofa. */
@@ -7290,6 +7420,15 @@ const DEC_KINDS = {
     reads: "is this console's own record of the closure" },
   "closure-failed": { label: "Closure, nothing happened", cls: "bad",
     reads: "is this console's record of a closure that was never applied" },
+  // Nor is this one (gc-v9x): it is the console's own record of who it sent to answer a
+  // review, and why that role. It sits in this list because it is the answer to "what
+  // happened to my comments" — the row directly under the review that caused it — and
+  // because gc-v9x's first acceptance criterion is that the plan says a response was
+  // dispatched, rather than the operator having to trust that one was.
+  response: { label: "Response dispatched", cls: "ok",
+    reads: "is this console's own record of who was sent to answer a review" },
+  "response-failed": { label: "Response, nobody woken", cls: "bad",
+    reads: "is this console's record of a response nobody was woken for" },
   note: { label: "Note", cls: "", reads: "" },
 };
 const decKind = (k) => DEC_KINDS[k] || { label: k, cls: "" };

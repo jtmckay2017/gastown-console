@@ -12,6 +12,7 @@ import graph
 import history
 import queued
 import questions
+import respond
 import review
 
 
@@ -698,7 +699,7 @@ def _decisions(rows):
         for i, (author, text, ago) in enumerate(rows)])
 
 
-def _history():
+def _history(status=None):
     """The `history` read, seeded. What each plan looked like at each revision, and the
     decisions recorded against it — see history.py.
 
@@ -730,6 +731,15 @@ def _history():
       billing_api/ba-34  a sentence REWORDED rather than added to, which is the case the
                          word-level diff exists for. gc-cmk's markdown plan, so the two
                          renderers are checked on one bead.
+      billing_api/ba-34  ALSO carries the response the review below it was dispatched to
+                         (gc-v9x), which is the pair that bead is about: a review, and
+                         directly under it the console's record of who was sent to answer
+                         it and why that role. The `why` is not written here — it comes
+                         out of respond.pick() run against the `status` fixture, so a
+                         change to the rule shows up as a fixture that says something
+                         else rather than one that quietly agrees with the old rule. In
+                         this town ba-34 has no assignee and billing_api's witness is in
+                         session, which is rule 2.
       town/hq-33p        a plan the console itself CLOSED (gc-43d), so the closure shows
                          up in the decisions list beside every other decision — which is
                          that bead's part 4, and the reason a closure is a comment and
@@ -753,6 +763,14 @@ def _history():
         "dependency named explicitly and a named owner for it.\n"
         "Every rig's witness has acknowledged the order in writing before any freeze\n"
         "begins.")
+    # Who the console would send to answer ba-34's review, decided by the rule itself
+    # rather than typed out here (gc-v9x). Handed no status at all — which happens only
+    # if this is called outside fixtures() — it falls back to naming the witness with the
+    # sentence the rule would have used, so the fixture is never a lie about the rule.
+    ba34_to = respond.pick(status, "billing_api", {"assignee": ""}) or (
+        "billing_api/witness", "witness",
+        "nobody is holding this bead, so it goes to billing_api's own standing agent, "
+        "which outlives the polecat that wrote the plan.")
     return {"plans": {
         "town/hq-51c": {
             "rig": "town", "id": "hq-51c", "commits": 214, "truncated": False,
@@ -1003,6 +1021,20 @@ def _history():
                              "taken out of the plan, which is why the console shows this "
                              "note as stale rather than pinning it somewhere new."},
                 ], _ago(minutes=40), "127.0.0.1"), {"minutes": 40}),
+                # THE RESPONSE CASE (gc-v9x), written by respond.render() for the same
+                # reason the review above it is written by review.render(). It is the row
+                # that answers "what happened to my comments" — the console's own record
+                # of who was sent to answer that review and why that role — and it sits
+                # directly under it, a minute later, which is the order the two are
+                # written in and the order they have to read in. The work order inside it
+                # is the same text the mail carried, so what the demo shows is what a
+                # responder would actually have been asked for: a revised plan, a
+                # structured question rather than a guess, and no code.
+                (beads.ACTOR, respond.render(
+                    ba34_to[0], ba34_to[1], ba34_to[2],
+                    {"notes": 3, "answers": 0, "open": 0}, _ago(minutes=39), "127.0.0.1",
+                    1, "billing_api", "ba-34",
+                    "Retry webhook deliveries with exponential backoff"), {"minutes": 39}),
             ]),
         },
         # Read against the cap. billing_api commits often enough that `bd history` ran
@@ -1557,10 +1589,10 @@ def fixtures():
         # How each plan got to be what it says, and what was decided on the way. Keyed
         # "<rig>/<id>" exactly as history.key() spells it. See _history() for what this
         # fixture is and is not the same shape as, live.
-        "history": _history(),
+        "history": _history(status),
         # Every open question in every plan, and which have been answered (gc-cgp).
         # Derived from the two fixtures above rather than written out — see _questions().
-        "questions": _questions(backlog, _history()),
+        "questions": _questions(backlog, _history(status)),
         # Built last of the panels because it reads two of the others — see _queue().
         "queue": _queue(status, backlog),
         # Every list below arrives deliberately out of order — the console sorts each one
