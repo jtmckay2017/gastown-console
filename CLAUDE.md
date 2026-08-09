@@ -80,7 +80,7 @@ slow forever, on everyone's page at the same time. So:
   also be a callable returning `(data, error)`, for a read that is not a `gt` call at all (the
   `models` panel, see `models.py`; the `panes` panel, see `panes.py`; the `flight` and
   `backlog` panels, see `flight.py` and `backlog.py`; the `history` panel, see
-  `history.py`) — or for one that is a `gt` call plus a
+  `history.py`; the `questions` panel, see `questions.py`) — or for one that is a `gt` call plus a
   judgement about what it means (the `queue` panel, see `queued.py`). Adding a read means
   adding a row here, nowhere else — a read that does not fit the `gt`-argv shape is a
   callable, not a second table.
@@ -131,6 +131,11 @@ whose whole job is to be trustworthy when the town is not quiet. `watch` costs o
 lease — never more than `panes.MAX_WATCHED`, and none at all when nobody is watching, which is
 nearly always. `backlog` is the heaviest of the lot *per pass* — a whole `bd list --all` per beads repo —
 which is why it runs on the slowest cadence in the table and trims hard before it caches.
+`questions` is the one read that spends nothing of its own on the *scan* — it reads the
+prose the `backlog` refresh already fetched and kept beside its panel — and everything it
+does spend is the `bd comments` under it, which is why only beads that actually carry a
+question are asked and never more than `questions.MAX_ASK` of them in a pass, with what
+was skipped said on the page rather than left to look like nothing waiting.
 `history` is the heaviest *per bead* and the reason the second lease exists: `bd history` on
 one bead is the whole issue at every commit in that rig's database since the row existed —
 1030 entries and 5.5MB for a bead with two real versions — so it is deduped down to a few
@@ -223,7 +228,12 @@ above it: check a change against every line here before you claim it is done.
   `mapRoving()`/`mapFocus()`), and says so in words on the page.
 - **Touch targets.** Real tap targets, not hover-only affordances, and comfortably hittable
   on a phone — the `max-width: 760px` block grows the rows, the chips and the icon buttons
-  for exactly this.
+  for exactly this. An **option on an open question** is the most deliberate case of it
+  (gc-cgp): it is a full-width button that grows again under 760px, because the whole
+  feature is "clear three decisions from the sofa". It is a button and not a radio input on
+  purpose — see the note on `PL_ATTRS` — and what it means is told three ways, none of them
+  the colour alone: a filled mark, a border, and `aria-pressed`. The recommendation carries
+  the *word* "Recommended", not a highlight somebody has to be taught to read.
 - **Contrast and theme.** Legible in **both** themes; there is a toggle and both are used.
   Colour is never the only carrier of meaning: a blocked bead is red *and* dashed *and*
   flagged (`graph.py` `_node()`, `.g-block` in `app.css`), and every status dot sits beside
@@ -262,6 +272,7 @@ unfinished feature.
 | `bead-edit` | `bd update` — title, type, priority, description, design, acceptance, notes | `edit.py` | anywhere |
 | `bead-link` | `bd dep add`, or `bd update --parent` | `edit.py` | anywhere |
 | `bead-review` | `bd comment` — a human's markup of a plan, each note quoting its passage | `review.py` | anywhere |
+| `plan-answer` | `bd comment` — a human's answers to the questions a plan asks, each carrying its options | `answers.py` | anywhere |
 | `dispatch` | `bd comment`, then `gt sling` | `dispatch.py` | **the loopback only** |
 | `run-latest` | `git fetch`, `git merge --ff-only`, then the rig's declared steps | `latest.py` | **the loopback only** |
 
@@ -284,6 +295,21 @@ rig's block carried. It starts nothing: the mail that wakes the agent is the sen
 already existed, posted separately and second, so "a review reached somebody" is still the
 one write that has always meant that. Read `review.py`'s header before touching the format —
 `history.py` parses it back, so it is a contract between two files rather than a string.
+
+**And the seventh is the sixth's twin** (gc-cgp). `plan-answer` appends ONE comment
+carrying the operator's answers to the questions a plan asks him — each one with the
+question as it was asked, every option the agent offered, and the one he took. It is in
+this table for word-for-word `bead-review`'s reasons: append-only, no field an agent or an
+operator writes a plan in, bounded by the same two checks, and it starts nothing (the mail
+that wakes the agent is the send that already existed, posted separately and second).
+
+It is a SEPARATE endpoint from `bead-review` and not a second shape inside it, because it
+is a separate record. A review note is *{passage, what I think of it}*; an answer has to
+carry what else was on the table, which is the whole point of writing it down — six weeks
+later nobody asks what he said, they ask what was rejected and why. Two records, two
+parsers, one owner each: `review.py` and `answers.py`, both read back by `history.py`. The
+line that opens an entry (`[n] <field>`) is shared and lives in `review.head_of()`; a
+second spelling of it is the divergent-copies failure this town keeps paying for.
 
 **All five writes are on both surfaces, `dispatch` included** (gc-d6t), out of one block —
 `beadActs()`. gc-e71 left the approval on the Board only, on the reasoning that approving
@@ -508,6 +534,8 @@ Other things not to erode:
 | `panes.py` | Two reads off the same tmux screens. `panes`: what each agent is *doing*, one summary line per session — `gt`'s `state` field means "has a bead on its hook", not "is working", so this is the console's only source of activity. `watch`: one agent's *whole* screen, for the live terminal view, and only while somebody has that view open. |
 | `beads.py` | The one way to run `bd` — reads (`run_bd`, `show`, `comments`, `history`) and writes (`write`) alike. Owns repo discovery and the invocation, because a `bd` call against the wrong directory answers "nothing" instead of failing — see the section above. |
 | `edit.py` | The bead writes: create, edit, link. Owns what may be written, what a conflict is, and the re-read that makes "saved" mean the store agrees. Allowed to be slow on a request path, and the header says why. Its `values`/`norm`/`carried`/`done`/`no` are public because `dispatch.py` answers in the same shape — one payload shape for the pane, not two. |
+| `questions.py` | The `questions` read: every open question in every plan in town, and which have been answered. Scans prose the `backlog` refresh already fetched — so a question is never a cadence apart from the plan it is in — and asks `bd comments` only of the beads that carry one. Owns WHERE a question starts (a ```question fence, an OPEN QUESTIONS heading) and deliberately not what one SAYS: that is `qBlocks()` in `app.js`, beside the renderer, because it is a markdown dialect and this console has one markdown parser. The cut is generous on purpose — a tighter one would need this file to know what a heading is, which is the front end's rule and would be a second copy of it. |
+| `answers.py` | The seventh write, and `review.py`'s twin: one `bd comment` carrying the operator's answers — the question, the options that were offered, the one taken, and whatever he wrote instead. Owns that record's FORMAT (parsed back in `history.py`) and every bound on it. It knows nothing about how a question is written down; it is handed the question as a string the front end already read. It mails nothing. |
 | `review.py` | The sixth write, and the smallest: one `bd comment` carrying a human's review of a plan, each note quoting the passage it is about. Owns the record's FORMAT — written here, parsed back in `history.py`, which is why that is an import and not a second copy of a marker — and every bound on what a note may say. It mails nothing: the send beside it is `POST /api/mail`, unchanged and posted second. |
 | `dispatch.py` | The fifth write, and the only one that *starts* something: approve a plan, record the approval, `gt sling`. Loopback only. Owns all four guards and its own `gt` invocation, because `gt sling` answers in prose rather than JSON and a write wants its failure text. Read its header before changing a line of it — every paragraph in there is a decision somebody already argued through. |
 | `latest.py` | The `latest` read and the `run-latest` write: what each rig declares "the latest, running" means, and the detached runner that does it. Loopback only. The one write that does not block on its own work — the job is a second process, in its own session, with its state on disk, which is what lets the console's own rig restart the console and still have the finished run to show afterwards. Owns the fast-forward safety for every rig, because that is the part nobody should be writing twice. |
@@ -593,6 +621,54 @@ the agent. Four things about it are decisions rather than implementation:
 A recorded review turns up in the decisions list below as well as in place, which is the
 connection gc-tmj's view was for: a comment that changed the plan IS a decision.
 
+**And a question in a plan can be answered where it is asked** (gc-cgp). The operator:
+*"is it possible to have specific question as the typical agent formula where its multiple
+choice and open text open… i like when agents recommend options in there multi choice as
+well."* Agents already write open questions and they write them as prose, so they sit —
+four of them, all genuinely his, sat unanswered on a real plan while this was built, with
+nothing anywhere saying anything was waiting on him. The same interaction works well in a
+chat window, and this tab has no business being worse at it than a chat window. Five things
+are decisions rather than implementation:
+
+* **A question is a markdown construct, not a field.** A ```question fence, exactly the way
+  a diagram is a ```mermaid fence — so it survives being read as plain text in a terminal,
+  and an agent writes one with `bd update --design` and no new verb. Inside it: the
+  question, `-` bullets for options, and a `recommend:` line naming one of them (by number,
+  by letter or by its own words) with the reasoning after a dash.
+* **The town's existing spelling works too, and that is the first acceptance criterion.**
+  Under a heading — or a paragraph — that says OPEN QUESTIONS, a numbered item or a `Q1`
+  paragraph is a question. It has no options, so it gets the open text box and nothing
+  else, which is the honest rendering of what was actually written and is *answerable*,
+  which was the whole complaint. Same bargain `PL_CAPS` makes for headings: a plan already
+  written does not get worse the day a format arrives. `ba-30`, `ba-34` and `ma-12` in the
+  demo fixtures were not touched for this bead and all three now carry answerable
+  questions — that is the test, not a coincidence.
+* **A recommendation is first-class and is never a default.** He asked for this by name.
+  The recommended option is marked with the word "Recommended", its reasoning is printed
+  under the options, and NOTHING is preselected — a preselected recommendation is an agent
+  choosing and a human confirming, which is the opposite of the point.
+* **Open text is always there**, under every question, options or not. Half his best
+  answers are "none of these, here is a third thing", and the demo's own answered question
+  is exactly that case.
+* **An answer is a decision**, so it goes where decisions live: one `bd` comment per pass
+  (`answers.py`), which lands in gc-tmj's list under the plan for free and cannot be
+  destroyed by an agent rewriting the field the question was asked in. The anchor is the
+  question's own text, never a position, for gc-ljj's reasons exactly — and an answer to a
+  question the plan no longer asks is drawn under the document with the wording it was
+  given, never re-anchored by guessing.
+
+Answers ride the review's own Send: one act, one mail, up to two comments. The bar above
+the plan counts both and says out loud that neither is saved yet.
+
+**And there is one list of everything waiting on him** (gc-cgp again, and the half he will
+use most). Every open question in every plan the town has not closed, at the TOP of the
+index column — which on a phone is the top of the page, because "he reads a plan on the
+sofa and clears three decisions" is the case this was asked for. Pressing a row opens that
+plan and goes to that question. It is drawn only when there is something in it, and what it
+could not carry — a plan not scanned, a plan whose answers were not checked this pass — is
+said by count, because a list of what is waiting that is quietly short reads as *nothing is
+waiting*, which is the failure this whole feature exists to end.
+
 **And it shows how the plan got here, and what was decided** (gc-tmj). Everything else on
 this tab draws the plan as it stands now, which is all the `backlog` read carries — so a
 principle proposed on Tuesday and withdrawn on Wednesday appeared nowhere at all, and the
@@ -621,7 +697,7 @@ be done to a bead — edit it, link it, mail an agent about it, approve it and s
 one block (`beadActs()`) drawn identically here and on the Board's pane, so neither tab can
 quietly grow a capability the other one lacks. `HOSTS[…].acts` is the only difference and it
 is only the wording.
-| `static/app.js` | Fetch, state, and all rendering. Vanilla JS, no framework. Nine lists drill a row down into the rest of what its read already carried; the shared half of that is the "expandable detail" section near the top — `state.open`, `expandRow()`, `detailGrid()`, `prose()`, `paint()`, `expander()`. Expansion keys are namespaced per panel, because one flat set would let a mail id and a rig name mean the same row. It also carries the console's **one renderer** — `planBlocks()`/`planNodes()` in the "plans" section, which turns an agent's `design` field into a document: markdown headings, emphasis, links, tables, blockquotes, rules, nested lists and fenced code that keeps its language, plus the caps headings and hanging-indent numbered states this town's agents were writing first. It is hand-rolled and stays hand-rolled (a markdown dependency breaks constraint 1) and it stays on the *client* (a second server-side markup generator is what `graph.py`'s header asks not to have). **It builds DOM nodes and never a string of markup** — see the next section. The "diagrams" section below it is where the one vendored dependency lives: it loads mermaid on the first ```mermaid fence, rebuilds the SVG that comes back through its own allowlist, and puts it in a shadow root. The section under that is the review (gc-ljj): one flattener (`rvIndex`) that both takes a quote and finds it again, the three placements a note can end up in, and note cards built through the same `pel()` allowlist as the plan — because a note round-trips through the database and comes back untrusted. |
+| `static/app.js` | Fetch, state, and all rendering. Vanilla JS, no framework. Nine lists drill a row down into the rest of what its read already carried; the shared half of that is the "expandable detail" section near the top — `state.open`, `expandRow()`, `detailGrid()`, `prose()`, `paint()`, `expander()`. Expansion keys are namespaced per panel, because one flat set would let a mail id and a rig name mean the same row. It also carries the console's **one renderer** — `planBlocks()`/`planNodes()` in the "plans" section, which turns an agent's `design` field into a document: markdown headings, emphasis, links, tables, blockquotes, rules, nested lists and fenced code that keeps its language, plus the caps headings and hanging-indent numbered states this town's agents were writing first. It is hand-rolled and stays hand-rolled (a markdown dependency breaks constraint 1) and it stays on the *client* (a second server-side markup generator is what `graph.py`'s header asks not to have). **It builds DOM nodes and never a string of markup** — see the next section. The "diagrams" section below it is where the one vendored dependency lives: it loads mermaid on the first ```mermaid fence, rebuilds the SVG that comes back through its own allowlist, and puts it in a shadow root. The section under that is the review (gc-ljj): one flattener (`rvIndex`) that both takes a quote and finds it again, the three placements a note can end up in, and note cards built through the same `pel()` allowlist as the plan — because a note round-trips through the database and comes back untrusted. And the section under THAT is the questions (gc-cgp): `qBlocks()`, the console's only definition of what a question in a plan IS — a recognition pass over blocks `planBlocks()` already produced rather than a branch inside it, which is what lets the same code read a snippet from a plan nobody has open for the cross-plan list, with no second parser anywhere and none on the server. The cards it draws go through `pel()` for the review's reason twice over: the question and every option are an agent's words, on controls, on a page that can dispatch. |
 | `static/app.css` | Themes via `:root` custom properties + `:root[data-theme="light"]`. |
 | `start.sh` | Restart helper; `--lan` binds `0.0.0.0` and prints a tokenized URL. |
 
@@ -660,6 +736,17 @@ Two rules follow from that:
   is what proves a note does not go looking for itself in the wrong field), and one whose
   passage is no longer in the plan at all — the STALE case, which is the thing gc-ljj is
   most explicit about and is otherwise unreachable without a town.
+- **The questions fixture is on `wp-120`, and its answer is in the `history` one** (gc-cgp),
+  for the same reason the review's is: an answer IS a comment. Two ```question fences with
+  options and a recommendation — one recommendation written as a number, the other as the
+  option's own words, which is the half of that parser most likely to rot — and one of the
+  two answered, taking NEITHER option offered, which is the case the bead is most explicit
+  about. The record is written by `answers.render()` rather than pasted in, so a change to
+  the format shows up as an answer that stops landing under its question. The `questions`
+  panel itself is derived from those two fixtures by the read's own scanner (`_questions()`),
+  not written out. And note what was *not* touched for this bead: `ba-30`, `ba-34` and
+  `ma-12` already had OPEN QUESTIONS sections, and they are the proof that a plan written
+  before this existed becomes answerable without anybody rewriting it.
 - **Three prose fixtures are the plan renderer's test suite, and none is decoration.**
   `ba-30` is the shape agents were writing before markdown — caps headings, numbered states
   with hanging indents, a fenced fragment — and it is what catches a markdown change that

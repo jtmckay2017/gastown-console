@@ -5,10 +5,12 @@ import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
+import answers
 import beads
 import graph
 import history
 import queued
+import questions
 import review
 
 
@@ -151,7 +153,16 @@ def prose(backlog_block):
       wp-110  an epic with nineteen children, whose description runs past the clip the
               panel carries — so the pane visibly holds more than the card does.
       wp-120  a card carrying BOTH a proposed plan and acceptance criteria, which is
-              the pair the pane exists for.
+              the pair the pane exists for — and, since gc-cgp, THE QUESTIONS CASE: two
+              ```question fences with options and a recommendation, one of which is
+              answered in the `history` fixture and one of which is not. Between them
+              they carry both spellings a recommendation is written in (by number and
+              by the option's own words), which is the part of that parser most likely
+              to rot. The prose spelling of a question is covered by ba-30 and ba-34
+              below, which had OPEN QUESTIONS sections in them before this bead existed
+              and were not touched for it — that is the point of them: gc-cgp's first
+              acceptance criterion is that a plan already written becomes answerable
+              without anybody rewriting it.
       ba-30   THE PLANS TAB'S CASE (gc-e71): a design of the size and shape agents
               actually write — a caps heading, a numbered list of steps with hanging
               indents and sub-points under one of them, a fenced fragment, and a list of
@@ -227,14 +238,54 @@ def prose(backlog_block):
                               "imports a deleted variant; the visual diff on each "
                               "migrated screen is reviewed by its owner.",
             },
+            # THE QUESTIONS CASE (gc-cgp). See the note at the top of this function: the
+            # rich form, which is a ```question fence carrying options and the agent's
+            # recommendation, and the two ways a recommendation can name what it points
+            # at. One of these is answered in the history fixture and one is not, so both
+            # halves of the loop are visible with no town attached. The third is the
+            # SECURITY case, and it is here for ba-34's and ma-12's reason: a question and
+            # its options are written by an AGENT and land on controls in a page that can
+            # dispatch work, so a `<script>` in a question and a `javascript:` link in an
+            # option label both have to arrive as visible characters. Open this plan in
+            # --demo after touching the renderer.
             "wp-120": {
                 "desc": "A session cookie survives a privilege change, so a token "
                         "minted before an account was granted admin still carries the "
                         "old claims until it expires.",
-                "design": "Rotate on every privilege transition rather than on "
-                          "elevation only — demotion is the case that actually leaks, "
-                          "and it is the one nobody writes the test for. The rotation "
-                          "hook goes in the session middleware, not in each caller.",
+                "design": """Rotate on every privilege transition rather than on elevation only —
+demotion is the case that actually leaks, and it is the one nobody writes the
+test for. The rotation hook goes in the session middleware, not in each caller.
+
+## Open questions
+
+```question
+Rotating mid-request invalidates the cookie the browser is still holding. What
+should the old session id do between the rotation and the next request?
+- Reject it immediately — one request may fail, and it will be retried
+- Accept it for a five second grace window
+- Accept it until the response is written, then reject
+recommend: 1 — this is a privilege change, and a grace window is exactly the
+window an attacker with the old cookie needs. A failed request is visible and
+recoverable; a five second hole is neither.
+```
+
+```question
+Do concurrent sessions for one account all rotate together, or only the one
+that changed?
+- All of them
+- Only the session that made the change
+recommend: All of them — a demotion that leaves the user's other tab holding
+admin claims is the leak this whole bead is about.
+```
+
+```question
+The audit line for a rotation quotes the old cookie's claims verbatim. Do we
+log <script>alert(1)</script> as it arrived, or strip it first?
+- Log it verbatim — the audit trail is evidence and evidence is not edited
+- Strip anything below U+0020 and leave the rest, as [click](javascript:alert(1))
+recommend: 1 — the console renders it as text and never as markup, which is
+where the escaping belongs.
+```""",
                 "acceptance": "A privilege change issues a new session id; the old id "
                               "is rejected immediately; a test covers demotion as well "
                               "as elevation.",
@@ -730,6 +781,36 @@ def _history():
                  "Rotating in the handler was the obvious place and it is wrong — two of "
                  "the three privilege paths bypass it. Chose the session layer instead.",
                  {"hours": 3}),
+                # THE ANSWER CASE (gc-cgp), written by answers.render() rather than
+                # pasted in, for the reason the review fixture below is: a change to the
+                # record's format then shows up here as an answer that stops landing
+                # under its question, instead of hiding behind a fixture that agrees with
+                # the old version of it. It answers the FIRST of wp-120's two questions
+                # and takes NEITHER option offered — the case gc-cgp is most explicit
+                # about, since half the operator's best answers are a third thing — so
+                # the second question is still open, still in the cross-plan list, and
+                # the tab shows both states of one plan at once.
+                (beads.ACTOR, answers.render([{
+                    "field": "design",
+                    "question": "Rotating mid-request invalidates the cookie the browser "
+                                "is still holding. What should the old session id do "
+                                "between the rotation and the next request?",
+                    "options": [
+                        "Reject it immediately — one request may fail, and it will be "
+                        "retried",
+                        "Accept it for a five second grace window",
+                        "Accept it until the response is written, then reject",
+                    ],
+                    "choice": -1,
+                    "recommended": "1 — this is a privilege change, and a grace window is "
+                                   "exactly the window an attacker with the old cookie "
+                                   "needs. A failed request is visible and recoverable; a "
+                                   "five second hole is neither.",
+                    "text": "None of those. Rotate on the RESPONSE, not mid-request: the "
+                            "request that changed the privilege finishes on the old id "
+                            "and the new one goes out in the Set-Cookie beside it. "
+                            "Nothing fails and there is no window at all.",
+                }], _ago(minutes=25), "127.0.0.1"), {"minutes": 25}),
                 ("gastown-console",
                  "APPROVED FOR DISPATCH by 127.0.0.1 — approval 1 of wp-120 to "
                  "web_platform/polecats/Toast.\n"
@@ -854,6 +935,52 @@ def _history():
             ]),
         },
     }}
+
+
+def _questions(backlog_block, hist):
+    """The `questions` read, seeded — every open question in every plan, and the answers
+    already recorded against them (gc-cgp).
+
+    DERIVED, NOT WRITTEN OUT, and by the read's own scanner: the sources come out of
+    questions._bead() over the same prose the Plans tab draws, and the answers out of the
+    `history` fixture beside it, which is where they live live. So a change to what counts
+    as a question, or to the record's format, shows up here as a list that got shorter
+    rather than as a fixture quietly disagreeing with the code — the same bargain
+    _backlog_rig() makes with graph.build() and _decisions() makes with the classifier.
+
+    It differs from the live shape in one way and it is the same way _history() does: live,
+    only the first MAX_ASK beads are asked for their comments, so the rest carry
+    `asked: false` and the page says their answers were not checked. There is no scheduler
+    here and nothing to run out of budget, so every bead is asked. The unchecked state is
+    reachable on a real town and is drawn from the same flag.
+    """
+    said = {}
+    for k, entry in (hist.get("plans") or {}).items():
+        rows = []
+        for d in entry.get("decisions") or []:
+            for a in d.get("answers") or []:
+                rows.append({"question": a["question"], "chosen": a["chosen"],
+                             "choice": a["choice"], "text": a["text"], "clipped": False,
+                             "by": d["by"], "at": d["at"]})
+        if rows:
+            said[k] = rows
+    table = prose(backlog_block)
+    out = []
+    for block in backlog_block["rigs"]:
+        rig = block["rig"]
+        rows = table.get(rig) or {}
+        for bead in block["beads"]:
+            if bead.get("status") == "closed":
+                continue
+            entry = questions._bead(bead, rows.get(bead["id"]))
+            if not entry:
+                continue
+            entry["rig"] = rig
+            entry["asked"] = True
+            entry["answers"] = said.get(f"{rig}/{bead['id']}", [])
+            out.append(entry)
+    out.sort(key=lambda e: e["updated"], reverse=True)
+    return {"beads": out, "waiting": False, "asked": len(out), "skipped": 0}
 
 
 def _queue(status, backlog):
@@ -1309,6 +1436,9 @@ def fixtures():
         # "<rig>/<id>" exactly as history.key() spells it. See _history() for what this
         # fixture is and is not the same shape as, live.
         "history": _history(),
+        # Every open question in every plan, and which have been answered (gc-cgp).
+        # Derived from the two fixtures above rather than written out — see _questions().
+        "questions": _questions(backlog, _history()),
         # Built last of the panels because it reads two of the others — see _queue().
         "queue": _queue(status, backlog),
         # Every list below arrives deliberately out of order — the console sorts each one

@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
+import answers
 import backlog
 import beads
 import dispatch
@@ -29,6 +30,7 @@ import latest
 import models
 import panes
 import queued
+import questions
 import review
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -132,6 +134,27 @@ def plan_history():
     return history.state(_status(), TOWN) if _status() is not None else (None, COLD)
 
 
+def open_questions():
+    """The "questions" read: every open question in every plan in town, and which of them
+    have been answered. The Plans tab already draws the questions in the plan somebody has
+    open; this is the other half gc-cgp asks for — one list of everything waiting on the
+    operator, across plans, which is the view he will actually clear on a phone.
+
+    It decorates two panels rather than fetching either: the beads come from `backlog` and
+    the prose it scans is the copy that read keeps beside it, so a question can never be a
+    cadence apart from the plan it is written in. What it does spend is a `bd comments`
+    per bead that carries a question — bounded hard, because that is the only cost in it
+    that is not free. See questions.py."""
+    if _status() is None:
+        return None, COLD
+    if _last("backlog") is None:
+        # The only read here that waits on a panel other than `status`, and it says which
+        # one: "waiting for the status read" under a list of questions would send its
+        # reader looking in the wrong place entirely.
+        return None, "waiting for the backlog read"
+    return questions.state(_last("backlog"), _status(), TOWN)
+
+
 def latest_runs():
     """The "latest" read: what each rig declares as "the latest, running", and what its
     current or last run of it did. Two small files and a seek to the end of a log per rig
@@ -173,6 +196,14 @@ READS = {
     # agent rewriting a plan under the reader is something this tab already calls out
     # within one backlog read; the history behind it must not lag that by minutes.
     "history":     (plan_history, 30),
+    # Every open question in every plan, and which have been answered. Slower than most
+    # of this table and faster than the `backlog` read it decorates: the scan is free, so
+    # the cadence is set by the `bd comments` calls under it and by the fact that a
+    # question is answered by a person pressing a button — which is a thing that happens
+    # a handful of times a day, not between two blinks. It is *faster* than `backlog`
+    # because an answer recorded on one tab must show up in the cross-plan list on the
+    # other well before three minutes have passed.
+    "questions":   (open_questions, 60),
     # Faster than its own cost would demand, because this is the one panel somebody sits
     # and watches: it is the progress of a build they just started, and a twenty-minute
     # Unity step with a thirty-second heartbeat reads as a hung console. Cheap enough to
@@ -404,9 +435,51 @@ def review_plan(body, client):
     payload, code = review.apply(body, repos, panel, DEMO, client)
     if code != 200:
         return payload, code
+    return _land_comment(payload, code)
+
+
+def answer_plan(body, client):
+    """The questions a plan asked, answered — the seventh write and review_plan's twin
+    (gc-cgp). Same seam, same two panels: bounded by what the `backlog` read drew, landing
+    in the `history` read where a bead's comments live.
+
+    It is a separate endpoint from the review beside it because it is a separate RECORD —
+    an answer carries the question, every option that was offered and the one taken, which
+    is a shape a review note has no room for and gc-cgp's fifth point is entirely about.
+    Read answers.py's header before changing the format; history.py parses it back.
+
+    Blocking, like every other write here: somebody pressed Send and is owed an answer
+    about whether the decision landed before the mail that tells an agent about it goes."""
+    with _guard:
+        panel = _cache["backlog"]["data"]
+    repos = [] if DEMO else beads.repos(_status(), TOWN)
+    payload, code = answers.apply(body, repos, panel, DEMO, client)
+    if code != 200:
+        return payload, code
+    landed = _land_comment(payload, code)
+    # An answered question is no longer waiting on anybody, and the cross-plan list is the
+    # whole point of noticing that quickly — a decision cleared on the phone that is still
+    # listed as outstanding a minute later reads as a press that did nothing. So the
+    # cached list is patched now and the real read follows, exactly as `backlog` is after
+    # a bead write.
+    with _guard:
+        asked = _cache["questions"]["data"]
+    patched = questions.apply_answer(asked, payload["rig"], payload["id"], payload["comment"])
+    with _guard:
+        if _cache["questions"]["data"] is asked:
+            _cache["questions"]["data"] = patched
+    mark_due("questions")
+    return landed
+
+
+def _land_comment(payload, code):
+    """One comment the console just wrote, folded into the plan's cached history. Shared
+    by the two writes that append one: what differs between a review and a pass of answers
+    is the record, and this end of it — parse it, put it at the top, wake the read — is
+    the same operation for both. See history.apply_comment()."""
     with _guard:
         hist = _cache["history"]["data"]
-    patched = history.apply_review(hist, payload["rig"], payload["id"], payload["comment"])
+    patched = history.apply_comment(hist, payload["rig"], payload["id"], payload["comment"])
     with _guard:
         if _cache["history"]["data"] is hist:
             _cache["history"]["data"] = patched
@@ -467,6 +540,12 @@ WRITE_ACTIONS = {
     # or dispatch a bead, and every field an agent or an operator writes a plan in is
     # untouched by it. Read review.py's header before adding to it.
     "bead-review": review_plan,
+    # The seventh, and the twin of the sixth (gc-cgp): one append-only comment carrying
+    # the operator's answers to the questions a plan asked him — the question, the options
+    # the agent offered, and which one he took. Here rather than beside the loopback-only
+    # rows for exactly review's reasons: it starts nothing, destroys nothing, and cannot
+    # reach a bead the console has not already drawn. Read answers.py's header.
+    "plan-answer": answer_plan,
 }
 
 

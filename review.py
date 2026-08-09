@@ -121,7 +121,7 @@ def parse(text):
     labels = {label: name for name, label in FIELDS.items()}
     out, cur = [], None
     for line in lines[1:]:
-        head = _head(line)
+        head = head_of(line)
         if head is not None:
             if cur:
                 out.append(cur)
@@ -155,9 +155,15 @@ def parse(text):
     return done
 
 
-def _head(line):
+def head_of(line):
     """`[3] Proposed plan` -> "Proposed plan", or None. The number is the author's own
-    and is not trusted to be sequential — it is a label in the record, not an index."""
+    and is not trusted to be sequential — it is a label in the record, not an index.
+
+    Public, and the one thing in this file answers.py imports (gc-cgp). That record is a
+    different record with a different parser, but the line that OPENS an entry is the same
+    line — a number in brackets and which of the plan's five fields this one is about —
+    and two spellings of it would be two ways for a record to stop being recognised. The
+    entry's insides are each file's own; this envelope is shared, once."""
     stripped = line.strip()
     if not stripped.startswith("[") or "]" not in stripped:
         return None

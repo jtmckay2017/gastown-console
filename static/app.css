@@ -1604,3 +1604,153 @@ h6.pl-h { font-size: 13px; font-weight: 650; letter-spacing: 0; color: var(--mut
   .rv-note { padding: 9px 10px; }
   .rv-text { font-size: 14px; }
 }
+
+/* ---- the questions a plan asks (gc-cgp) ----
+
+   A question is the one thing in a plan that is not prose to be read but a decision to be
+   made, so it is drawn as a card rather than as a paragraph — the operator scrolling a
+   plan has to be able to SEE that something is waiting on him without reading for it.
+
+   Nothing here is hover-only and nothing here is colour-only, which is constraint 3 read
+   twice. An option that has been taken says so with a filled mark, a border and
+   `aria-pressed`, not with a background tint; the recommended option carries the word
+   "Recommended" in its own label rather than a highlight somebody has to be told the
+   meaning of; and every control is a real button at a real tap size, because this is the
+   feature most likely to be used on a phone. */
+.q-card {
+  margin: 16px 0 20px; padding: 12px 14px; border: 1px solid var(--border);
+  border-left: 3px solid var(--blue); border-radius: var(--radius-sm);
+  background: var(--surface-2); max-width: 74ch;
+}
+/* Answered here and not sent yet. A dashed edge is this console's "provisional"
+   everywhere else — a draft review note, a blocked bead in the map — and it reads with
+   no colour at all. */
+.q-card.is-held { border-left-style: dashed; }
+.q-card.is-said { border-left-color: var(--green); }
+.q-kind {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px;
+}
+.q-kind-tag {
+  font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .06em;
+  color: var(--blue);
+}
+.q-card.is-said .q-kind-tag { color: var(--green); }
+.q-kind-said, .q-kind-hold { font-size: 11.5px; color: var(--muted); }
+.q-kind-hold {
+  padding: 1px 7px; border: 1px dashed var(--border); border-radius: 999px;
+  background: var(--surface-3);
+}
+/* The question itself, at the size of a heading rather than of body text: it is the thing
+   being asked, and everything under it is the apparatus for answering it. */
+.q-ask { margin: 0 0 12px; font-size: 15px; font-weight: 600; line-height: 1.5; }
+
+.q-opts { display: grid; gap: 8px; margin-bottom: 12px; }
+.q-opt {
+  display: flex; align-items: flex-start; gap: 10px; width: 100%; text-align: left;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface); color: var(--text); font: 13.5px/1.55 var(--sans);
+  cursor: pointer;
+}
+.q-opt:hover { border-color: var(--blue); }
+.q-opt:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+/* Taken. Three tellings, none of them the colour on its own: the mark fills in, the
+   border thickens on the side, and the button reports aria-pressed. */
+.q-opt.is-on {
+  border-color: var(--blue); box-shadow: inset 3px 0 0 var(--blue);
+  background: color-mix(in srgb, var(--blue) 10%, var(--surface));
+}
+.q-opt-mark {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface-3); font: 650 11.5px/1 var(--sans); color: var(--muted);
+}
+.q-opt.is-on .q-opt-mark {
+  border-color: var(--blue); background: var(--blue); color: var(--bg);
+}
+.q-opt-text { flex: 1 1 auto; min-width: 0; }
+/* The word, not a glow. A recommendation the operator cannot read is a recommendation
+   he cannot weigh — and this is the part of the feature he asked for by name. */
+.q-opt-rec {
+  flex: 0 0 auto; align-self: center; padding: 1px 8px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent); font-size: 10.5px; font-weight: 650;
+  text-transform: uppercase; letter-spacing: .05em;
+}
+.q-rec {
+  margin: 0 0 12px; padding: 8px 10px; border-left: 2px solid var(--accent);
+  background: var(--surface-3); border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  font-size: 12.5px; line-height: 1.55;
+}
+.q-rec-tag {
+  display: block; margin-bottom: 2px; font-size: 11px; font-weight: 650;
+  text-transform: uppercase; letter-spacing: .06em; color: var(--accent);
+}
+.q-text {
+  width: 100%; margin-top: 6px; padding: 8px 10px; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface); color: var(--text);
+  font: 13.5px/1.6 var(--sans); resize: vertical;
+}
+.q-text:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.q-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+/* What has already been answered, under the question it settled. It stays on the card
+   rather than moving to the history below, because the next person to read this plan is
+   reading the question, and "this was already decided" is the answer they need at the
+   moment they read it. */
+.q-said {
+  margin-top: 12px; padding: 8px 10px; border: 1px solid var(--border);
+  border-left: 3px solid var(--green); border-radius: var(--radius-sm);
+  background: var(--surface-3);
+}
+.q-said.is-stale { border-left-color: var(--muted); }
+.q-said-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 6px;
+}
+.q-said-who { font-size: 11.5px; color: var(--muted); }
+.q-said-pick {
+  padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+  border: 1px solid color-mix(in srgb, var(--green) 55%, var(--border));
+  background: color-mix(in srgb, var(--green) 14%, transparent); color: var(--green);
+}
+.q-said-pick.is-own { border-color: var(--border); background: var(--surface); color: var(--muted); }
+.q-said-text { font-size: 13.5px; line-height: 1.6; white-space: pre-wrap; }
+.q-why { margin-bottom: 8px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+
+/* Answers to questions the plan has stopped asking. A section under the whole document,
+   like a review's unplaced notes and for the same reason: a decision whose question was
+   rewritten is still a decision that was taken, and dropping it would be the console
+   deciding what the operator said no longer counts. */
+.q-loose { margin-top: 28px; padding-top: 16px; border-top: 1px dashed var(--border); }
+
+/* One recorded answer, opened in the decision record under the plan. The options are
+   listed with the taken one marked, because the value of the record six weeks later is
+   what ELSE was on the table. */
+.hist-qopts { margin: 8px 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.hist-qopts li {
+  display: flex; gap: 8px; font-size: 12.5px; line-height: 1.5; color: var(--muted);
+}
+.hist-qopts li.is-on { color: var(--text); font-weight: 600; }
+.hist-qmark { flex: 0 0 auto; width: 1em; text-align: center; color: var(--green); }
+.hist-qrec { margin: 6px 0; font-size: 12px; line-height: 1.5; }
+
+/* The cross-plan list: everything waiting on the operator, above the index of plans, so
+   it is the first thing on this tab — which on a phone means the first thing on the page.
+   The question is the row's title because the question is what is being chosen between;
+   the plan it belongs to is the subtitle. */
+.q-waiting { margin-bottom: 20px; }
+.q-waiting .section-head { margin-bottom: 2px; }
+.q-wait-row { margin-top: 6px; }
+.q-wait-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 760px) {
+  /* The screen this was asked for. Options become the biggest tap targets on the page —
+     the whole feature is "clear three decisions from the sofa" — and the question grows
+     with them. */
+  .q-opt { padding: 12px 14px; font-size: 14.5px; }
+  .q-opt-mark { width: 26px; height: 26px; }
+  .q-ask { font-size: 16px; }
+  .q-text { font-size: 14.5px; }
+  .q-acts .btn { flex: 1; justify-content: center; padding: 9px 14px; }
+  .q-card { padding: 11px 12px; }
+}

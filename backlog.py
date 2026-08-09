@@ -111,6 +111,23 @@ def prose(rig, ident):
     return None, f"{ident} is not one of the beads this rig's backlog carried"
 
 
+def all_prose():
+    """Every carried bead's long fields, as {rig: {id: {field: text}}} — a shallow copy of
+    the table above, taken under the lock.
+
+    ITS ONE CALLER IS ANOTHER READ, never a request path (questions.py, gc-cgp). The rule
+    that keeps `prose()` honest is that it does two dict lookups and returns; this hands
+    over the whole table, which is the right shape for a scan across every plan in town
+    and exactly the wrong shape for an HTTP handler. It runs on the scheduler, in a read
+    whose whole job is to look at all of it at once.
+
+    The copy is one level deep on purpose: the rig entries are replaced wholesale by
+    by_rig() rather than mutated, so the caller cannot see a rig half-written, and the
+    field dicts underneath are never edited in place by anything here."""
+    with _PROSE_LOCK:
+        return dict(_PROSE)
+
+
 def load_prose(table):
     """Seed the table wholesale — the demo path, which has no scheduler to fill it."""
     with _PROSE_LOCK:
