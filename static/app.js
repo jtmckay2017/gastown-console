@@ -7503,7 +7503,12 @@ function planHistory() {
 }
 
 /** A count of what is under the fold, for the line in the plan's header. Deliberately
-    small: it is a signpost, not a summary of the history. */
+    small: it is a signpost, not a summary of the history.
+
+    It also returns the revision count, which is NOT in its sentence — the strip's loop
+    cell draws that (gc-d76). One computation, two places it can be shown, and never two
+    numbers that could disagree. `revs` is null rather than 0 when the history is not in
+    hand: a plan still being read has not been revised zero times. */
 function histSummary(h) {
   if (h.state === "error") {
     return { text: `The console could not read this plan's history: ${h.error}`, bad: true, revs: null };
@@ -7548,10 +7553,10 @@ function histLine() {
    bead during its journey easily through the process". He is right. Those steps are
    mol-polecat-work's, they are the IMPLEMENTATION phase only, and a bar over them reads
    0% for a bead that has been planned, argued over and decided, then jumps to 100% the
-   moment it merges. The formula's steps are a fine sub-detail INSIDE building; they are
-   not the journey. (Note also that mol-polecat-work-verified has never run once, so a
-   bar keyed to one formula's step list would be showing the wrong steps today and
-   nobody would notice.)
+   moment it merges. The formula's steps are a fine sub-detail INSIDE the working phase;
+   they are not the journey. (Note also that mol-polecat-work-verified has never run
+   once, so a bar keyed to one formula's step list would be showing the wrong steps
+   today and nobody would notice.)
 
    NOTHING IS HAND-MAINTAINED. There is no phase field and this file does not propose
    one: every phase below is reconstructed from a trace something else already writes,
@@ -7603,7 +7608,7 @@ function histLine() {
    the strip says that instead of inventing a merge for it.
 
    AND A PHASE THAT NEVER HAPPENED IS NOT A PHASE THAT IS PENDING. That distinction is
-   most of what makes this readable: a bug found in a playtest goes filed -> building ->
+   most of what makes this readable: a bug found in a playtest goes filed -> working ->
    merged and must not look 60% stalled forever. So the phases are placed against the
    FRONTIER — the furthest one reached — and anything behind it with no trace reads
    "skipped" (it did not happen here) while anything ahead of it reads "not yet". */
@@ -7975,9 +7980,11 @@ function planJourney(b) {
 const jrnSays = (p) => p.said || p.label;
 
 /** The sentence under the bar: where this plan is, and how settled it is. Those are the
-    two questions gc-ovv says you have about any plan, and they are deliberately next to
-    each other — a plan on its sixth revision that is still only "planned" is churning,
-    where a first draft that merged went straight through. */
+    two questions gc-ovv says you have about any plan, and they are still read together —
+    a plan on its sixth revision that is still in the Research ⇄ Plan cell is churning,
+    where a first draft that merged went straight through. Since gc-d76 the count is on
+    that cell rather than in this sentence, which puts it beside the loop it counts and
+    an inch above this line. */
 function jrnSaid(b, phases) {
   const now = phases.find((p) => p.state === "now");
   const unknown = phases.filter((p) => p.state === "unknown");
