@@ -87,6 +87,7 @@ import threading
 import time
 
 import beads
+import review
 
 # The fields a plan is actually written in, named the way the Plans tab names them
 # (app.js PLAN_FIELDS) so one label table serves both — as (key the console uses, field
@@ -414,6 +415,14 @@ def _field_diff(name, was, now):
 # these are the one kind of comment on a bead whose author is this program.
 APPROVAL = "APPROVED FOR DISPATCH"
 APPROVAL_FAILED = "DISPATCH FAILED AFTER APPROVAL"
+# ...and the other kind, from review.py: a human's markup of the plan, quoted passage by
+# quoted passage (gc-ljj). IMPORTED rather than restated, unlike the two above it: this
+# module does not merely recognise a review, it parses one back into the notes the Plans
+# tab draws in place, so the format is a contract between two files and a second copy of
+# it is the divergent-copies failure this town keeps paying for. The two strings above
+# are restated because recognising a prefix is not reading a format; if either ever needs
+# parsing, it should be imported the same way.
+REVIEW = review.MARK
 
 # How much of a comment a RETRACTION signal has to appear in. A retraction announces
 # itself: every one this town has written opens with the word — "CORRECTION to my
@@ -445,10 +454,17 @@ QUOTE = re.compile(
 HEAD_MAX = 160
 
 
-def _classify(text):
+def _classify(text, notes):
     """(kind, the words that decided it). "note" means nothing matched, which is most
-    comments and is not a judgement about their worth."""
+    comments and is not a judgement about their worth.
+
+    A review is the one kind here that is not a guess at all: `notes` is what review.py's
+    own parser got out of the body, so the label is "this parsed as a review" rather than
+    "this looks like one". A comment opening with the word REVIEW that does not parse is
+    somebody's prose and is classified below with everything else."""
     head = text.lstrip()
+    if notes:
+        return "review", f"{REVIEW} — {len(notes)} note{'' if len(notes) == 1 else 's'}"
     if head.startswith(APPROVAL):
         return "approval", APPROVAL
     if head.startswith(APPROVAL_FAILED):
@@ -490,7 +506,12 @@ def _decisions(rows):
         if not text:
             continue
         clipped = len(text) > COMMENT_MAX
-        kind, signal = _classify(text)
+        # Parsed BEFORE the clip, because a review's last note would otherwise be
+        # truncated into a note anchored to half a quote — and a note that quotes half a
+        # sentence would anchor to a passage nobody marked. A review past the clip loses
+        # whole notes at the end and says so, rather than losing the end of one.
+        notes = review.parse(text)
+        kind, signal = _classify(text, notes)
         quote = QUOTE.search(text)
         out.append({
             "id": str(c.get("id") or ""),
@@ -498,10 +519,20 @@ def _decisions(rows):
             "by": str(c.get("author") or "").strip(),
             "kind": kind,
             "signal": signal,
-            "head": _head(text),
+            "head": (f"{len(notes)} note{'' if len(notes) == 1 else 's'} on this plan"
+                     if notes else _head(text)),
+            # A review's notes, each with the passage it was written against. This is
+            # what the Plans tab anchors in the rendered plan; the `text` beside it is
+            # still the whole comment, because the decisions list draws every comment the
+            # same way and a review has to be readable there too.
+            "notes": notes,
             "quote": (quote.group(1).strip() if quote else ""),
-            "text": text[:COMMENT_MAX] + ("…" if clipped else ""),
-            "clipped": clipped,
+            # A review carries its notes INSTEAD of its body, not as well as it: the body
+            # is those same notes plus two sentences of the console's own boilerplate,
+            # and carrying both would double the largest kind of comment on the page for
+            # nothing. Every other comment is prose nobody parsed and carries all of it.
+            "text": "" if notes else text[:COMMENT_MAX] + ("…" if clipped else ""),
+            "clipped": clipped and not notes,
         })
     out.sort(key=lambda d: (d["at"], d["id"]))
 
@@ -565,9 +596,11 @@ def _fit_decisions(decisions, budget=DEC_BUDGET):
     and says where to read the rest."""
     for d in decisions:
         if budget > 0:
-            budget -= len(d["text"])
+            # A review's cost is its notes, since its body was replaced by them above.
+            budget -= len(d["text"]) or sum(len(n["quote"]) + len(n["text"])
+                                            for n in d["notes"])
             continue
-        d["text"], d["folded"] = "", True
+        d["text"], d["notes"], d["folded"] = "", [], True
     return decisions
 
 
@@ -600,6 +633,36 @@ def _plan(repo, rig, ident):
         out["decisionsDropped"] = max(0, len(decisions) - MAX_COMMENTS)
         out["decisions"] = _fit_decisions(decisions[:MAX_COMMENTS])
     return out
+
+
+def apply_review(panel, rig, ident, comment):
+    """Fold a review the console just recorded into the cached panel, and hand back a NEW
+    panel dict. The same shape and the same bargain as backlog.apply_write(): `bd` has
+    already answered, `mark_due("history")` follows, and the authoritative read overwrites
+    all of this a beat later.
+
+    It exists for two reasons rather than one. Live, the `history` read is on a thirty
+    second cadence and a note that took half a minute to appear under the passage it was
+    written against reads as a write that did not land. In demo there is no scheduler at
+    all, so this is the only thing that makes a review visible — which is what keeps the
+    whole loop checkable with `--demo`, the way the bead writes already are.
+
+    NOTHING IS MUTATED IN PLACE, for the reason snapshot() gives: a reader may be holding
+    the old panel and serialising it outside the lock."""
+    k = key(rig, ident)
+    entry = ((panel or {}).get("plans") or {}).get(k)
+    if entry is None:
+        # No lease on this plan, so there is nothing cached to be stale — the read the
+        # tab's own poll opens will carry the comment on its own.
+        return panel
+    said = _decisions([comment])
+    if not said:
+        return panel
+    # Newest first, like the list this is joining. The budget is not re-spent: one more
+    # comment cannot push the panel past it by more than that comment, and re-fitting
+    # here would fold somebody else's row on the beat their own note landed.
+    fresh = {**entry, "decisions": [*said, *(entry.get("decisions") or [])]}
+    return {**panel, "plans": {**panel["plans"], k: fresh}}
 
 
 def state(status, town):
