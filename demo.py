@@ -698,7 +698,7 @@ def _decisions(rows):
         for i, (author, text, ago) in enumerate(rows)])
 
 
-def _history():
+def _history(status=None):
     """The `history` read, seeded. What each plan looked like at each revision, and the
     decisions recorded against it — see history.py.
 
@@ -730,6 +730,15 @@ def _history():
       billing_api/ba-34  a sentence REWORDED rather than added to, which is the case the
                          word-level diff exists for. gc-cmk's markdown plan, so the two
                          renderers are checked on one bead.
+      billing_api/ba-34  ALSO carries the response the review below it was dispatched to
+                         (gc-v9x), which is the pair that bead is about: a review, and
+                         directly under it the console's record of who was sent to answer
+                         it and why that role. The `why` is not written here — it comes
+                         out of respond.pick() run against the `status` fixture, so a
+                         change to the rule shows up as a fixture that says something
+                         else rather than one that quietly agrees with the old rule. In
+                         this town ba-34 has no assignee and billing_api's witness is in
+                         session, which is rule 2.
       town/hq-33p        a plan the console itself CLOSED (gc-43d), so the closure shows
                          up in the decisions list beside every other decision — which is
                          that bead's part 4, and the reason a closure is a comment and
@@ -753,6 +762,14 @@ def _history():
         "dependency named explicitly and a named owner for it.\n"
         "Every rig's witness has acknowledged the order in writing before any freeze\n"
         "begins.")
+    # Who the console would send to answer ba-34's review, decided by the rule itself
+    # rather than typed out here (gc-v9x). Handed no status at all — which happens only
+    # if this is called outside fixtures() — it falls back to naming the witness with the
+    # sentence the rule would have used, so the fixture is never a lie about the rule.
+    ba34_to = respond.pick(status, "billing_api", {"assignee": ""}) or (
+        "billing_api/witness", "witness",
+        "nobody is holding this bead, so it goes to billing_api's own standing agent, "
+        "which outlives the polecat that wrote the plan.")
     return {"plans": {
         "town/hq-51c": {
             "rig": "town", "id": "hq-51c", "commits": 214, "truncated": False,

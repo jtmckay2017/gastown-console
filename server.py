@@ -32,6 +32,7 @@ import models
 import panes
 import queued
 import questions
+import respond
 import review
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -473,6 +474,32 @@ def answer_plan(body, client):
     return landed
 
 
+def respond_plan(body, client):
+    """Who answers the review that was just recorded, and the record that says so — the
+    ninth write (gc-v9x). Same seam as the two above it: respond.py owns every judgement
+    (who responds, what they are asked to do, what a refusal says), history.py owns the
+    shape of the cache the answer lands in, and this folds one into the other.
+
+    It is the first write here that needs the STATUS panel as well as the backlog one, and
+    that is the whole of why it is a handler rather than a lambda: the backlog read bounds
+    which bead may be written, and the status read bounds which agent may be named. Both
+    are panels the scheduler already filled, so this is still two dict reads and a `bd`
+    call, exactly like the review it follows.
+
+    It does NOT send the mail. The mail is `POST /api/mail`, posted by the front end
+    immediately after this, unchanged since gc-ljj — waking an agent stays the one write
+    that has ever meant that. If it fails, the front end posts back here with
+    `phase: "failed"` and the bead's record says nobody was woken, which is dispatch.py's
+    order and dispatch.py's reason."""
+    with _guard:
+        panel = _cache["backlog"]["data"]
+    repos = [] if DEMO else beads.repos(_status(), TOWN)
+    payload, code = respond.apply(body, repos, panel, _status(), DEMO, client)
+    if code != 200:
+        return payload, code
+    return _land_comment(payload, code)
+
+
 def _land_comment(payload, code):
     """One comment the console just wrote, folded into the plan's cached history. Shared
     by the two writes that append one: what differs between a review and a pass of answers
@@ -585,6 +612,19 @@ WRITE_ACTIONS = {
     # rows for exactly review's reasons: it starts nothing, destroys nothing, and cannot
     # reach a bead the console has not already drawn. Read answers.py's header.
     "plan-answer": answer_plan,
+    # The ninth, and the one that closes the planning loop (gc-v9x): the console picks the
+    # role best suited to respond to the review that was just recorded, records on the
+    # plan that it did and why, and writes the work order the mail beside it carries.
+    #
+    # It is here rather than beside the two loopback-only rows below, and that placement is
+    # the whole safety argument — read respond.py's header before moving it. What it does
+    # is append one comment; the wake is `POST /api/mail`, already in this table. It never
+    # slings, so it cannot hook a bead, cannot attach an implementation formula and cannot
+    # start a polecat. That is what makes "a review must not become an implementation"
+    # (hq-y1te's failure, two hours before gc-v9x was filed) structural here rather than
+    # asked for politely — and it is why a review written from a phone dispatches, where
+    # anything built on `dispatch` would silently do nothing off the loopback.
+    "plan-respond": respond_plan,
     # The eighth, and the one this comment used to say would never be here (gc-43d). It
     # is here because the operator asked for it in as many words, which is the sign-off
     # the note above reserves this decision for — and it is here rather than beside the
