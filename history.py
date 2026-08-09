@@ -86,6 +86,7 @@ import re
 import threading
 import time
 
+import answers
 import beads
 import review
 
@@ -423,6 +424,17 @@ APPROVAL_FAILED = "DISPATCH FAILED AFTER APPROVAL"
 # are restated because recognising a prefix is not reading a format; if either ever needs
 # parsing, it should be imported the same way.
 REVIEW = review.MARK
+# ...and the third kind, from answers.py: the operator's answers to the questions a plan
+# asked him (gc-cgp). Imported for the same reason REVIEW is and not for the reason the
+# two above are restated — this module parses the record back into the answers the Plans
+# tab draws against the questions, so the format is a contract between two files.
+#
+# It belongs in THIS list rather than in a store of its own because an answer IS a
+# decision, which is gc-cgp's fifth point: "the durable record of WHY the plan says what
+# it says, and exactly what stops the answer being re-litigated". Six weeks later the
+# question is never "what did he say", it is "what else was on the table" — which is the
+# gap gc-tmj was filed about, and the reason the options travel in the record.
+ANSWERED = answers.MARK
 
 # How much of a comment a RETRACTION signal has to appear in. A retraction announces
 # itself: every one this town has written opens with the word — "CORRECTION to my
@@ -454,17 +466,20 @@ QUOTE = re.compile(
 HEAD_MAX = 160
 
 
-def _classify(text, notes):
+def _classify(text, notes, said):
     """(kind, the words that decided it). "note" means nothing matched, which is most
     comments and is not a judgement about their worth.
 
-    A review is the one kind here that is not a guess at all: `notes` is what review.py's
-    own parser got out of the body, so the label is "this parsed as a review" rather than
-    "this looks like one". A comment opening with the word REVIEW that does not parse is
-    somebody's prose and is classified below with everything else."""
+    A review and a set of answers are the two kinds here that are not guesses at all:
+    `notes` and `said` are what review.py's and answers.py's own parsers got out of the
+    body, so the label is "this parsed as one" rather than "this looks like one". A
+    comment opening with either word that does not parse is somebody's prose and is
+    classified below with everything else."""
     head = text.lstrip()
     if notes:
         return "review", f"{REVIEW} — {len(notes)} note{'' if len(notes) == 1 else 's'}"
+    if said:
+        return "answer", f"{ANSWERED} — {len(said)} question{'' if len(said) == 1 else 's'}"
     if head.startswith(APPROVAL):
         return "approval", APPROVAL
     if head.startswith(APPROVAL_FAILED):
@@ -511,7 +526,11 @@ def _decisions(rows):
         # sentence would anchor to a passage nobody marked. A review past the clip loses
         # whole notes at the end and says so, rather than losing the end of one.
         notes = review.parse(text)
-        kind, signal = _classify(text, notes)
+        # Parsed before the clip for the same reason the notes are, and one step further:
+        # an answer's last line is the free text somebody typed, and truncating that would
+        # record a decision as half a sentence.
+        said = answers.parse(text)
+        kind, signal = _classify(text, notes, said)
         quote = QUOTE.search(text)
         out.append({
             "id": str(c.get("id") or ""),
@@ -520,19 +539,27 @@ def _decisions(rows):
             "kind": kind,
             "signal": signal,
             "head": (f"{len(notes)} note{'' if len(notes) == 1 else 's'} on this plan"
-                     if notes else _head(text)),
+                     if notes else
+                     f"{len(said)} question{'' if len(said) == 1 else 's'} answered"
+                     if said else _head(text)),
             # A review's notes, each with the passage it was written against. This is
             # what the Plans tab anchors in the rendered plan; the `text` beside it is
             # still the whole comment, because the decisions list draws every comment the
             # same way and a review has to be readable there too.
             "notes": notes,
+            # An answer pass, each entry carrying the question it settles, the options
+            # that were on the table and which one was taken (gc-cgp). This is what the
+            # Plans tab matches against the questions in the plan above, and it is why
+            # the record keeps the options rather than only the choice.
+            "answers": said,
             "quote": (quote.group(1).strip() if quote else ""),
-            # A review carries its notes INSTEAD of its body, not as well as it: the body
-            # is those same notes plus two sentences of the console's own boilerplate,
-            # and carrying both would double the largest kind of comment on the page for
-            # nothing. Every other comment is prose nobody parsed and carries all of it.
-            "text": "" if notes else text[:COMMENT_MAX] + ("…" if clipped else ""),
-            "clipped": clipped and not notes,
+            # A review or an answer pass carries its parsed entries INSTEAD of its body,
+            # not as well as it: the body is those same entries plus two sentences of the
+            # console's own boilerplate, and carrying both would double the largest kind
+            # of comment on the page for nothing. Every other comment is prose nobody
+            # parsed and carries all of it.
+            "text": "" if (notes or said) else text[:COMMENT_MAX] + ("…" if clipped else ""),
+            "clipped": clipped and not notes and not said,
         })
     out.sort(key=lambda d: (d["at"], d["id"]))
 
@@ -596,11 +623,14 @@ def _fit_decisions(decisions, budget=DEC_BUDGET):
     and says where to read the rest."""
     for d in decisions:
         if budget > 0:
-            # A review's cost is its notes, since its body was replaced by them above.
-            budget -= len(d["text"]) or sum(len(n["quote"]) + len(n["text"])
-                                            for n in d["notes"])
+            # A review's or an answer pass's cost is its parsed entries, since its body was
+            # replaced by them above.
+            budget -= (len(d["text"])
+                       or sum(len(n["quote"]) + len(n["text"]) for n in d["notes"])
+                       or sum(len(a["question"]) + len(a["text"])
+                              + sum(len(o) for o in a["options"]) for a in d["answers"]))
             continue
-        d["text"], d["notes"], d["folded"] = "", [], True
+        d["text"], d["notes"], d["answers"], d["folded"] = "", [], [], True
     return decisions
 
 
@@ -635,17 +665,23 @@ def _plan(repo, rig, ident):
     return out
 
 
-def apply_review(panel, rig, ident, comment):
-    """Fold a review the console just recorded into the cached panel, and hand back a NEW
+def apply_comment(panel, rig, ident, comment):
+    """Fold a comment the console just recorded into the cached panel, and hand back a NEW
     panel dict. The same shape and the same bargain as backlog.apply_write(): `bd` has
     already answered, `mark_due("history")` follows, and the authoritative read overwrites
     all of this a beat later.
 
+    Named for the comment and not for the writer of it (gc-cgp): a review and a pass of
+    answers are two records, and this end of it is the same operation for both — parse the
+    one comment `bd` just took, put it at the top of the list. A second copy of this
+    keyed on which module called would be two places to get the newest-first ordering
+    wrong.
+
     It exists for two reasons rather than one. Live, the `history` read is on a thirty
     second cadence and a note that took half a minute to appear under the passage it was
     written against reads as a write that did not land. In demo there is no scheduler at
-    all, so this is the only thing that makes a review visible — which is what keeps the
-    whole loop checkable with `--demo`, the way the bead writes already are.
+    all, so this is the only thing that makes either record visible — which is what keeps
+    the whole loop checkable with `--demo`, the way the bead writes already are.
 
     NOTHING IS MUTATED IN PLACE, for the reason snapshot() gives: a reader may be holding
     the old panel and serialising it outside the lock."""

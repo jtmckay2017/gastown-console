@@ -3649,7 +3649,17 @@ function backlogLanded() {
    that opens in place — both of which are elements built around text this console did
    not write. They go through pel() rather than beside it precisely because that is the
    guarantee: the operator's note round-trips through the database and comes back as
-   untrusted input, so it is a text node like every sentence of the plan around it. */
+   untrusted input, so it is a text node like every sentence of the plan around it.
+
+   `aria-pressed` and the three `data-q*` attributes are gc-cgp's, and they are the third.
+   An open question in a plan draws as a card whose OPTIONS ARE BUTTONS — a question's
+   options are written by an agent, so every one of them is untrusted text sitting on a
+   control, which is precisely the case this allowlist exists for. Note what is NOT here
+   and is not an oversight: no `input`, no `name`, no `value`. A radio group would have
+   been the obvious way to draw a multiple choice and it would have meant putting an
+   agent's text into a `value` attribute the page then reads back; a pressed button says
+   the same thing to a screen reader, carries its text as a child node, and the choice
+   lives in state where it was already going to live. */
 const PL_TAGS = new Set(["section", "h3", "h4", "h5", "h6", "p", "span", "div", "ul",
   "ol", "li", "pre", "code", "blockquote", "hr", "table", "thead", "tbody", "tr", "th",
   "td", "a", "strong", "em", "button", "mark", "textarea", "label"]);
@@ -3657,7 +3667,8 @@ const PL_ATTRS = new Set(["class", "tabindex", "role", "scope", "aria-label",
   "aria-hidden", "href", "target", "rel", "data-lang",
   "id", "type", "aria-expanded", "aria-controls", "data-mmd",
   "data-field", "data-rv", "data-rvact", "rows", "for", "placeholder",
-  "aria-describedby", "maxlength"]);
+  "aria-describedby", "maxlength",
+  "aria-pressed", "data-q", "data-qact", "data-qi"]);
 
 /** One element, allowlisted. Children are Nodes or strings, and a string becomes a TEXT
     node — which is the whole point of the file: there is no path from a plan's text to
@@ -4116,6 +4127,7 @@ function planTable(b) {
     is the author's own and is hidden from that announcement so the item is not numbered
     twice. */
 function planNode(b) {
+  if (b.t === "question") return planQuestion(b);
   if (b.t === "h") return pel(`h${3 + b.level}`, { class: "pl-h" }, planInline(b.text));
   if (b.t === "hr") return pel("hr", { class: "pl-hr" });
   if (b.t === "pre") return planPre(b);
@@ -4143,7 +4155,13 @@ function planNodes(blocks) {
   return frag;
 }
 
-const planProse = (text) => planNodes(planBlocks(text));
+/** One field, rendered. `qBlocks()` sits between the parser and the emitter rather than
+    inside either (gc-cgp): a question is not a new markdown construct, it is a RECOGNITION
+    over blocks the parser already produced — a fence with an info string, or a section the
+    plan headed OPEN QUESTIONS. Keeping it a separate pass is what lets the same recognition
+    run over a snippet from another plan for the cross-plan list, with no second parser and
+    no server-side one. See the "open questions" section below. */
+const planProse = (text, field) => planNodes(qBlocks(planBlocks(text), field));
 
 /* ---- diagrams ----
 
@@ -4863,7 +4881,7 @@ function plansProseNodes() {
         // would make it a third rendering rather than the thing being checked against.
         ? pel("pre", { class: "pl-pre pl-raw", tabindex: "0", role: "group",
           "aria-label": `${label}, source` }, [p[k]])
-        : planProse(p[k]),
+        : planProse(p[k], k),
     ]));
   }
   return frag;
@@ -5371,7 +5389,11 @@ const RV_PLAIN = new Map();
 function rvFieldText(text) {
   if (RV_PLAIN.has(text)) return RV_PLAIN.get(text);
   const box = document.createElement("div");
-  box.append(planNodes(rvNoDiagrams(planBlocks(text))));
+  // qBlocks() runs here too, for the same reason rvNoDiagrams() does: this has to be the
+  // document the reader is looking at, and on that page an open question is a card with
+  // its options on buttons rather than four lines of fenced text. A quote taken from one
+  // has to be findable again afterwards.
+  box.append(planNodes(qBlocks(rvNoDiagrams(planBlocks(text)))));
   const flat = rvIndex(rvTextNodes(box)).text;
   // A plan is rewritten, not accumulated, so this only ever holds a handful of versions
   // of a handful of fields. The cap is a backstop, not a policy.
