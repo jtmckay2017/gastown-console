@@ -5553,7 +5553,9 @@ function plansDocHtml(m, back = new Map()) {
     return note + `<div class="plan-none">${empty(
       `${state.plan.id} is not in the backlog the console last read.`)}</div>`;
   }
-  const meta = [b.rig, b.issue_type, b.assignee || "unassigned",
+  const kind = beadKind(b);
+  const meta = [b.rig, kind && kind.from === "label" ? b.issue_type : "",
+    b.assignee || "unassigned",
     `updated ${ago(pick(b, isClosed(b) ? CLOSED_DATE : BEAD_DATE))}`].filter(Boolean);
   const st = beadStatus(b);
   return note + `
@@ -5563,6 +5565,11 @@ function plansDocHtml(m, back = new Map()) {
         <span class="mono">${esc(b.id)}</span>
         <span class="badge ${st === "closed" ? "ok" : st === "blocked" ? "bad" : ""}">${esc(st)}</span>
         ${b.priority == null ? "" : `<span class="badge p${esc(b.priority)}">P${esc(b.priority)}</span>`}
+        <!-- Axis 2, once, in the place that owns the question — so the strip below never
+             has to hint at what kind of work this is (gc-d76). The word alone is
+             ambiguous on a row of badges, so it says which question it answers. -->
+        ${kind ? `<span class="badge kind"><span class="sr-only">kind: </span>${
+  esc(kind.word)}</span>` : ""}
         ${meta.map((v) => `<span>${esc(v)}</span>`).join("")}
       </div>
       <!-- What a closed plan is still FOR, and both ends of a supersession. Above the
@@ -7962,6 +7969,11 @@ function planJourney(b) {
   });
 }
 
+/** A phase's name inside a sentence. This line is TEXT — escaped once and never
+    rendered — so the loop cell's ⇄ would arrive on the page as a bare symbol in the
+    middle of a clause and be voiced as one. `said` is the same phase in words. */
+const jrnSays = (p) => p.said || p.label;
+
 /** The sentence under the bar: where this plan is, and how settled it is. Those are the
     two questions gc-ovv says you have about any plan, and they are deliberately next to
     each other — a plan on its sixth revision that is still only "planned" is churning,
@@ -7987,25 +7999,26 @@ function jrnSaid(b, phases) {
   // furthest one CONFIRMED rather than as what is happening now.
   } else if (isClosed(b) && (!now || now.key !== "merged")) {
     parts.push(`Closed ${ago(b.closed_at) || "at an unrecorded time"}`);
-    if (now) parts.push(`the furthest phase the console can confirm is ${now.label}`);
+    if (now) parts.push(`the furthest phase the console can confirm is ${jrnSays(now)}`);
   } else if (now) {
     // "since" is for a phase the bead is sitting IN. The last one is not a place it is
     // waiting, it is where it stopped, so it gets the plain past tense.
     const at = now.at ? `${now.key === "merged" ? " " : " since "}${ago(now.at)}` : "";
-    parts.push(now.label + at);
+    parts.push(jrnSays(now) + at);
   } else {
     parts.push("Nothing has happened to this bead yet");
   }
   if (unknown.length) {
-    // `said` where a label has one, so this sentence never has to pronounce a ⇄.
-    parts.push(`${listWords(unknown.map((p) => (p.said || p.label).toLowerCase()))} `
+    parts.push(`${listWords(unknown.map((p) => jrnSays(p).toLowerCase()))} `
       + `${unknown.length === 1 ? "is" : "are"} not known`);
   }
   return `${parts.join(" · ")}.`;
 }
 
-/** A phase's name, for the eye and for a screen reader. They differ for exactly one
-    phase and only because ⇄ is a picture rather than a word — see JOURNEY. */
+/** A phase's name as a heading: drawn with its symbol, heard as words. They differ for
+    exactly one phase and only because ⇄ is a picture rather than a word — a screen
+    reader may voice it as "left right arrow" or skip it, and either way the loop that is
+    the whole of change 1 stops being said. See JOURNEY. */
 function jrnName(p) {
   return p.said
     ? `<span aria-hidden="true">${esc(p.label)}</span><span class="sr-only">${esc(p.said)}</span>`

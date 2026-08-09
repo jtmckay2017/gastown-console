@@ -270,6 +270,13 @@ button.row { width: 100%; }
 .badge.ok { background: color-mix(in srgb, var(--green) 14%, transparent); border-color: color-mix(in srgb, var(--green) 40%, transparent); color: var(--green); }
 .badge.warn { background: color-mix(in srgb, var(--yellow) 14%, transparent); border-color: color-mix(in srgb, var(--yellow) 40%, transparent); color: var(--yellow); }
 .badge.epic { background: color-mix(in srgb, var(--purple) 14%, transparent); border-color: color-mix(in srgb, var(--purple) 40%, transparent); color: var(--purple); }
+/* WHAT KIND of work a bead is — axis 2 (gc-d76), beside the priority and the status
+   because it is a property of the bead rather than a stage of its journey. Deliberately
+   the quietest badge on the row: it carries no colour of its own, because the two beside
+   it use colour to mean something and a third meaning would be one too many. What it
+   changes is only that it is a badge at all — as grey prose in the meta line it was
+   invisible, which is why the strip beside it kept being asked to hint at the kind. */
+.badge.kind { text-transform: none; letter-spacing: 0; color: var(--text); }
 
 /* ---------- expandable rows (agents, convoys, beads, mail, closures, rigs) ----------
    `.exp` is the shared one — see "expandable detail" in app.js. The three named ones
@@ -1368,22 +1375,33 @@ h6.pl-h { font-size: 13px; font-weight: 650; letter-spacing: 0; color: var(--mut
    a way to read one — and it is not a way to revise one either (gc-m2f). Only the field
    the loop is about, only on this surface, and still resizable from either end. */
 .plans-form textarea[data-edit="design"] { min-height: 20rem; }
-/* ---------- one bead's whole journey (gc-ovv) ----------
+/* ---------- one bead's whole journey (gc-ovv, restaged by gc-d76) ----------
    Above the plan, because "where is this and how settled is it" are the two questions
-   you have before you have read a word. Seven phases, each carrying its state IN WORDS
-   as well as in a colour and a glyph — the segments are not buttons and nothing here is
-   revealed by a pointer, so the only recovery path for a two-word answer is the
-   expander under the bar, which is a real control (constraint 3). */
+   you have before you have read a word. Six phases in two labelled stages, each phase
+   carrying its state IN WORDS as well as in a colour and a glyph — the segments are not
+   buttons and nothing here is revealed by a pointer, so the only recovery path for a
+   two-word answer is the expander under the bar, which is a real control (constraint 3). */
 .plan-journey {
   margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-soft);
 }
+/* The two stages: "is this still being figured out, or is it being done?" answered
+   before a phase word is read. Side by side on a desk with a rule between them; the
+   rule becomes a break above the second heading on a phone, since two three-cell rows
+   stacked are still two groups. */
+.jrn-stages { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
+.jrn-stage { min-width: 0; }
+.jrn-stage-head {
+  margin-bottom: 6px; font-size: 11px; font-weight: 650; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--faint);
+}
+.jrn-stage + .jrn-stage { padding-left: 14px; border-left: 1px solid var(--border-soft); }
 /* A grid rather than a wrapping flex row, because the segments are a SEQUENCE: equal
    columns keep them reading left to right at every width, where flex-basis stretches
    whatever landed on the last row into two enormous boxes and the order stops being
-   legible. `auto-fit` puts all seven on one line on a desk and folds them into even
-   rows on a narrow screen without a second breakpoint deciding how many. */
+   legible. `auto-fit` puts a stage's three on one line on a desk and folds them without
+   a second breakpoint deciding how many. */
 .jrn-bar {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); gap: 6px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr)); gap: 6px;
   margin: 0; padding: 0; list-style: none;
 }
 .jrn {
@@ -1393,6 +1411,12 @@ h6.pl-h { font-size: 13px; font-weight: 650; letter-spacing: 0; color: var(--mut
 }
 .jrn-name { display: block; font-size: 12.5px; font-weight: 600; color: var(--text); }
 .jrn-state { display: block; font-size: 11px; line-height: 1.45; }
+/* The loop's own counter, on the loop's own cell (gc-d76). Under the state rather than
+   in place of it, and quieter than it: how many times a plan has been revised is a fact
+   ABOUT the phase, where the line above is the phase's state. Words, never a bar — a
+   plan on its sixth revision is churning and a first draft is not, and neither of those
+   is a percentage of anything. */
+.jrn-note { display: block; margin-top: 2px; font-size: 11px; line-height: 1.4; color: var(--faint); }
 /* The glyph is the third telling, after the word and the colour, and it is the one that
    survives a greyscale screen — so it is never the only one either. */
 .jrn-mark { font-size: 11px; margin-right: 4px; }
@@ -1795,10 +1819,16 @@ h6.pl-h { font-size: 13px; font-weight: 650; letter-spacing: 0; color: var(--mut
   }
   .rv-note { padding: 9px 10px; }
   .rv-text { font-size: 14px; }
-  /* Seven phases in a row is unreadable at this width; two per row is a glance, and the
-     segments grow rather than shrink because they are the thing being read. */
-  .jrn-bar { grid-template-columns: repeat(2, 1fr); }
-  .jrn { padding: 8px 10px; }
+  /* The stages stack, and each keeps its three phases across one row: a stage IS the
+     unit being read here, and three cells broken over two rows stops looking like one.
+     The rule between them becomes a rule above the second. */
+  .jrn-stages { grid-template-columns: 1fr; }
+  .jrn-stage + .jrn-stage {
+    padding-left: 0; border-left: 0;
+    padding-top: 10px; border-top: 1px solid var(--border-soft);
+  }
+  .jrn-bar { grid-template-columns: repeat(3, 1fr); }
+  .jrn { padding: 8px; }
   .jrn-why-btn { padding: 9px 14px; }
 }
 

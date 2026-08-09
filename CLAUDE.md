@@ -865,10 +865,10 @@ listed look like nothing to do with planning or research. just want to follow on
 during its journey easily through the process"*. He is right — those steps are
 `mol-polecat-work`'s, they are the implementation phase only, and a bar over them reads 0%
 for a bead that has been planned, argued over and decided, then jumps to 100% the moment it
-merges. So the strip above the plan is the whole journey — filed, planned, researched,
-decided, building, in review, merged — with the current phase marked, the revision count
-beside it, and the signpost into the history it already had. Five things about it are
-decisions rather than implementation:
+merges. So the strip above the plan is the whole journey — filed, research ⇄ plan,
+decided, working, in review, merged — with the current phase marked, the revision count
+on the loop it counts, and the signpost into the history it already had. Five things
+about it are decisions rather than implementation:
 
 * **Nothing is hand-maintained, and there is no phase field.** Every phase is
   reconstructed from a trace something else already writes: `created_at`, the design
@@ -886,12 +886,12 @@ decisions rather than implementation:
   `mol-idea-to-plan`'s research step is told to *"write the findings into the plan beside
   the decision they inform"*, so a finished pass is indistinguishable from any other
   paragraph an agent wrote. What is visible is that research was ASKED for — the step's
-  own two triggers, a `research` label or RESEARCH: in the plan — so the phase is drawn
-  as skipped when nobody asked and as not-known when somebody did, and never as done.
-  What the step should write instead is filed as hq-442 against the formula, because that
-  is a change to gastown and not to this console.
+  own two triggers, a `research` label or RESEARCH: in the plan — so it is never drawn as
+  done, and the sentence under the bar says whether anybody asked. What the step should
+  write instead is filed as hq-442 against the formula, because that is a change to
+  gastown and not to this console.
 * **A phase that never happened is not a phase that is pending.** A bug found in a
-  playtest goes filed → building → merged and must not look 60% stalled forever, so the
+  playtest goes filed → working → merged and must not look 60% stalled forever, so the
   phases are placed against the FRONTIER — the furthest one reached — and anything behind
   it with no trace reads "skipped" while anything ahead of it reads "not yet". A closed
   bead's journey is over, so its unreached phases are skipped too — unless a merge
@@ -901,6 +901,55 @@ decisions rather than implementation:
   recovery path is a real button under the bar (never a hover) that prints what each
   phase was read from, in a sentence. Same posture as `workLane()` and gc-tmj's
   classifier: the console may say what it thinks, and may never stop showing what it read.
+
+**And the strip names WHERE a bead is, never WHAT KIND of work it is** (gc-d76). That
+distinction is the whole of this bead and everything below follows from it:
+
+```
+AXIS 1 — WHERE IS IT?        the strip.  The SAME words for every bead.
+AXIS 2 — WHAT KIND OF WORK?  a badge in the header, beside the priority.
+```
+
+They are independent. A research bead and a code bead move through the same phases; the
+kind never changes WHERE you are, only WHAT you get when you arrive. The strip shipped
+with them confused, and it contradicted itself in front of the operator: gc-lpb's first
+line reads "THIS BEAD PRODUCES A DOCUMENT. NOTHING BUILT. If a pull request comes out of
+this bead, it is wrong", and while an agent researched it the strip read `● Building ·
+now`. It was watching one activity and naming it as its opposite. Joel: *"and here it
+says building. as a user this doesnt make sense"*.
+
+* **"Building" became "Working", one word, everywhere.** "Building" encoded BOTH axes in
+  one word — an agent is on it (axis 1, correct) and the work is code (axis 2, wrong
+  here). Take the axis-2 half away and the word cannot be wrong again. Only the label
+  changed; the trace it reads and the frontier logic are untouched. Joel asked whether
+  writing and building should be told apart and the answer is NO — per-kind phase words
+  need a rule that classifies each bead, and that rule can itself be wrong. "Building" on
+  a research bead is annoying; a misclassifier is wrong silently and forever. Per-kind
+  phase SETS were proposed and killed in the same bead: a document bead's deliverable is
+  still a commit, a branch, a merge request and a merge, so the journey really is the
+  same for every kind and only the word was lying.
+* **Research moved AHEAD of plan, and the two are ONE cell.** *"i already thought
+  research should be before planned since those are kind of a loop that can be back and
+  forth."* You research, then you plan, then the two loop — plan, find a gap, research,
+  revise. A row of boxes can draw a sequence and cannot draw a loop, so the loop is
+  inside one cell and the ⇄ is the whole of it. The cell's state is the FURTHEST of its
+  two halves, which is the plan whenever a plan is written, and the frontier rule is
+  unchanged. The research half keeps the honesty above — never "done" — and the evidence
+  button prints BOTH traces under that one cell, which is the only place it can now be
+  said. The revision count moved onto that cell for the same reason: it is the loop's own
+  counter, and under the bar it was a number with no phase beside it.
+* **Two stages, so the strip answers its question before a phase word is read.** The one
+  question an operator asks of it is "is this still being figured out, or is it being
+  done?" — so `Filed · Research ⇄ Plan · Decided` sit under SETTLING WHAT TO DO and
+  `Working · In review · Merged` under DOING IT.
+* **The kind gets a badge, because axis 2 needs somewhere to live.** It was already on
+  screen and doing no work — `task` in a row of grey prose beside the rig name,
+  indistinguishable from it. As a badge it is a sibling of the status and the priority.
+  A `research` LABEL beats the type (`beadKind()`), because this rig's types are a
+  dumping ground and gc-lpb is typed `task` and labelled `research`; when the label wins
+  the type stays in the grey meta line, so the badge promotes a word and loses none.
+  Nothing else is inferred: no classifier, no keyword pass, and no badge at all where
+  neither is written down.
 
 **And it shows how the plan got here, and what was decided** (gc-tmj). Everything else on
 this tab draws the plan as it stands now, which is all the `backlog` read carries — so a
