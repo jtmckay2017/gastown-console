@@ -684,6 +684,22 @@ the agent. Four things about it are decisions rather than implementation:
   than one that is lost. Both sides of that comparison are flattened by ONE function
   (`rvIndex`), and the stored side is rendered with the real renderer into a detached
   element — a quote is taken off the page, where `**a fixed ladder**` is four words.
+
+  **And a quote is the DOCUMENT's text, not the screen's** (gc-aor). That is the same
+  sentence one step further down, and the first real review anybody wrote broke on the
+  step: a selection stringifies to what is on screen, and what is on screen is what CSS
+  made of it, so `text-transform: uppercase` on a field's own heading turned "Proposed
+  plan" into a quote of "PROPOSED PLAN" — characters on no node and in no field. The
+  note was recorded perfectly and reported as having no place in the plan it was written
+  on, which is the loudest thing this feature says, said about a heading in front of
+  him. So the quote comes off the **Range** (`rvRangeText`), which is the tree rather
+  than the rendering, it is searched for over the whole **section** rather than one
+  block at a time — a reader drags across a heading and the sentence under it, and a
+  per-block search could only ever find a quote that began and ended in one block — and
+  the field's own heading is part of the field on *both* sides of the comparison, since
+  it is the first line of the document as drawn and a note on it is a note about the
+  field. Quotes recorded before this are recovered by matching the same characters
+  case-blind, which moves nothing: a passage that is nowhere is still nowhere.
 * **The store is `bd` comments, one per pass.** Not a new store (nothing survives a
   session) and not a field (an agent rewriting the plan destroys it — the very loss gc-tmj
   is about, and `notes` is a field `dispatch` pins). One comment rather than one per note,

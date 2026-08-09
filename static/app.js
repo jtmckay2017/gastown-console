@@ -5874,6 +5874,16 @@ function dismissPlanChange() {
                 re-anchored — a comment silently reattached to the wrong paragraph is
                 worse than one that is lost, which is exactly what gc-ljj asked for.
 
+   ALL THREE ARE HONEST ONLY IF THE QUOTE IS THE DOCUMENT'S TEXT (gc-aor). "Unplaced" was
+   written for a passage that is real but not on screen — the source toggle, a shut
+   diagram — and the first review anybody wrote got it for a heading that was in front of
+   him, because the quote had been taken off the SCREEN rather than out of the tree and
+   CSS had uppercased it on the way. So a quote is captured from the Range (rvRangeText),
+   it is searched for over the whole SECTION rather than one block at a time (rvMark), and
+   the field's own heading counts as part of the field on both sides of that comparison.
+   The loud answers on this list have to be rare and true, or they teach a reader to
+   ignore them.
+
    TWO WAYS IN, BECAUSE ONE OF THEM IS A PHONE. Selecting a sentence gives a precise
    quote and a bar appears offering to comment on it. But selection on touch is fiddly,
    so markup mode also puts a plain, always-visible "Comment on this" button after every
@@ -5949,9 +5959,21 @@ function rvNoDiagrams(blocks) {
     That is the whole reason this is not a regex over the markdown. */
 const RV_PLAIN = new Map();
 
-function rvFieldText(text) {
-  if (RV_PLAIN.has(text)) return RV_PLAIN.get(text);
+function rvFieldText(field, text) {
+  // Keyed by BOTH, because the heading below is the field's name — two fields holding
+  // the same words are two different flattenings now. The separator is a character no
+  // field name and no plan has in it, rather than a space that could be read two ways.
+  const memo = `${field}\u0000${text}`;
+  if (RV_PLAIN.has(memo)) return RV_PLAIN.get(memo);
   const box = document.createElement("div");
+  // The field's own HEADING, first, exactly as plansProseNodes() draws it (gc-aor). It is
+  // the console's word rather than the agent's, but it is on the page, it is inside the
+  // section, and it is the first thing at the top of a plan — so it is selectable, and the
+  // first real review of a plan was a note taken on it. Leaving it out here would let a
+  // note anchor to the heading on the page and be called STALE — "this passage is no
+  // longer in the plan" — the moment the source toggle was opened. One section, drawn the
+  // same way on both sides of the comparison.
+  box.append(pel("h3", { class: "plan-sec-head" }, [planLabel(field)]));
   // qBlocks() runs here too, for the same reason rvNoDiagrams() does: this has to be the
   // document the reader is looking at, and on that page an open question is a card with
   // its options on buttons rather than four lines of fenced text. A quote taken from one
@@ -5961,7 +5983,7 @@ function rvFieldText(text) {
   // A plan is rewritten, not accumulated, so this only ever holds a handful of versions
   // of a handful of fields. The cap is a backstop, not a policy.
   if (RV_PLAIN.size > 40) RV_PLAIN.clear();
-  RV_PLAIN.set(text, flat);
+  RV_PLAIN.set(memo, flat);
   return flat;
 }
 
@@ -5976,7 +5998,29 @@ function rvInStore(note) {
   if (!note.quote) return true;
   const want = rvFlat(note.quote);
   const keys = note.field ? [note.field] : PLAN_FIELDS.map(([k]) => k);
-  return keys.some((k) => p[k] && rvFieldText(p[k]).includes(want));
+  return keys.some((k) => p[k] && rvFind(rvFieldText(k, p[k]), want) >= 0);
+}
+
+/** Where a quote sits in a flattened passage, or -1. Exact first — a passage is its
+    characters and that is the whole of the anchor.
+
+    THE SECOND PASS IS A RECOVERY, NOT A GUESS (gc-aor). Every note recorded before that
+    bead was fixed carries the text as the SCREEN showed it, and the screen shows what CSS
+    made of it: `text-transform: uppercase` on a field's own heading turned "Proposed plan"
+    into a quote of "PROPOSED PLAN". Those notes are in the store forever and their words
+    are exactly right — only their case is the browser's. Matching the same characters
+    case-blind puts them back where they were written, which is not the thing gc-ljj
+    forbids: nothing is moved to a DIFFERENT passage, and a quote that is nowhere is still
+    nowhere. Case mapping is not always length-preserving (U+0130 lowercases to two
+    characters), and a shifted index would mark the wrong span, so a pair that changes
+    length is simply not a match. */
+function rvFind(text, want) {
+  const hit = text.indexOf(want);
+  if (hit >= 0) return hit;
+  const lt = text.toLowerCase();
+  const lw = want.toLowerCase();
+  if (lt.length !== text.length || lw.length !== want.length) return -1;
+  return lt.indexOf(lw);
 }
 
 /* ---- finding the passage again ---- */
@@ -5987,14 +6031,22 @@ function rvInStore(note) {
     and a recorded answer under a question (gc-cgp) — which is somebody's decision written
     into the bead's comments, not a passage of the plan, and is quoted by answering the
     question rather than by marking it up. The QUESTION itself stays quotable: "this
-    question is the wrong question" is a review note somebody will want to write. */
+    question is the wrong question" is a review note somebody will want to write.
+
+    The clipped notice goes too, and it is the one exclusion that is about the CONSOLE
+    rather than the plan: "the console only has part of this field" is this console
+    talking about its own read, it appears and disappears with the size of a payload, and
+    a note anchored to it would be a note about nothing. The field's HEADING is the
+    opposite case and stays in — it names the field, it is there for as long as the field
+    is, and a note on it is a note about the field (gc-aor). */
 function rvTextNodes(root, out = []) {
   for (const n of root.childNodes) {
     if (n.nodeType === 3) {
       if (n.nodeValue) out.push(n);
     } else if (n.nodeType === 1
       && !n.classList.contains("rv-note") && !n.classList.contains("rv-bar")
-      && !n.classList.contains("q-said") && !n.classList.contains("pl-mmd-box")) {
+      && !n.classList.contains("q-said") && !n.classList.contains("pl-mmd-box")
+      && !n.classList.contains("form-clipped")) {
       rvTextNodes(n, out);
     }
   }
@@ -6048,34 +6100,63 @@ function rvIndex(nodes) {
   return { text, at };
 }
 
-/** The blocks a note can be anchored in or commented on: the renderer's own top-level
+/** The blocks a note can be commented on and drawn under: the renderer's own top-level
     output, one section at a time. Headings included — a note against a section head is a
-    note about the section, and refusing it would be a rule nobody could guess. */
+    note about the section, and refusing it would be a rule nobody could guess.
+
+    THE FIELD'S OWN HEADING IS ONE OF THEM (gc-aor). It used to be skipped here, on the
+    reading that it is chrome rather than plan — but it is the first line of the document
+    as drawn, nothing distinguishes it from the plan's own headings on screen, and the
+    very first review anybody wrote was a note taken on it about the plan as a whole.
+    Skipping it meant that note could never be placed and was reported as having no place
+    in the plan. It is also the honest home for "this whole field is wrong", which is a
+    thing people want to say and had no way to say. */
 function rvBlocks() {
   const out = [];
   for (const sec of $$("#plans-prose .plan-sec")) {
     for (const el of sec.children) {
-      if (el.classList.contains("plan-sec-head") || el.classList.contains("rv-note")
-        || el.classList.contains("rv-bar") || el.classList.contains("form-clipped")) continue;
+      if (el.classList.contains("rv-note") || el.classList.contains("rv-bar")
+        || el.classList.contains("form-clipped")) continue;
       out.push({ el, field: sec.dataset.field || "" });
     }
   }
   return out;
 }
 
-/** Mark one passage where it sits, and say which block it was in. Returns the block, or
-    null if the passage is not on the page — which is a normal answer here, not a
+/** The top-level block of `sec` that a text node sits in — the thing a note card is
+    drawn under. A passage that ends inside a table cell is a note about the table. */
+function rvTop(sec, node) {
+  let el = node.nodeType === 1 ? node : node.parentElement;
+  while (el && el.parentElement && el.parentElement !== sec) el = el.parentElement;
+  return el && el.parentElement === sec ? el : sec.lastElementChild;
+}
+
+/** Mark one passage where it sits, and say which block it ended in. Returns that block,
+    or null if the passage is not on the page — which is a normal answer here, not a
     failure: the source toggle, a shut diagram and a rewritten plan all produce it.
 
+    THE SEARCH IS PER SECTION, NOT PER BLOCK (gc-aor). A quote is a passage of a field and
+    a reader drags across whatever they mean — a heading and the sentence under it, two
+    paragraphs, a row and the row after it. Looking inside one block at a time could only
+    ever find a quote that began and ended in the same one, so every selection that
+    crossed a block boundary came back "not on the page" while it was plainly on the
+    page. rvIndex already puts a space between two blocks, which is exactly what the
+    flattened quote has in it, so the whole section is the right thing to look in and the
+    per-block loop was the bug. It is also what makes the field's own heading anchorable
+    together with the paragraph it heads.
+
     Nodes are wrapped from the END of the match backwards, because wrapping splits the
-    text node it lands in and every offset after the split moves. */
+    text node it lands in and every offset after the split moves. A match spanning three
+    paragraphs becomes three marks, which is what a highlight across three paragraphs
+    looks like. */
 function rvMark(quote, field, id) {
   const want = rvFlat(quote);
   if (!want) return null;
-  for (const b of rvBlocks()) {
-    if (field && b.field !== field) continue;
-    const { text, at } = rvIndex(rvTextNodes(b.el));
-    const hit = text.indexOf(want);
+  for (const sec of $$("#plans-prose .plan-sec")) {
+    const f = sec.dataset.field || "";
+    if (field && f !== field) continue;
+    const { text, at } = rvIndex(rvTextNodes(sec));
+    const hit = rvFind(text, want);
     if (hit < 0) continue;
     // The map entry per character, grouped into one range per text node it touches.
     const spans = [];
@@ -6086,6 +6167,10 @@ function rvMark(quote, field, id) {
       if (last && last.node === node && last.to === off) last.to = off + 1;
       else spans.push({ node, from: off, to: off + 1 });
     }
+    // The block the passage ENDS in, read before the wrapping splits anything: a note
+    // belongs under the last thing it is about, so a second note on the paragraph below
+    // does not read as an answer to it.
+    const end = rvTop(sec, at[hit + want.length - 1][0]);
     for (const s of spans.reverse()) {
       const range = document.createRange();
       range.setStart(s.node, s.from);
@@ -6095,7 +6180,7 @@ function rvMark(quote, field, id) {
       mark.setAttribute("data-rv", id);
       range.surroundContents(mark);
     }
-    return b;
+    return end ? { el: end, field: f } : null;
   }
   return null;
 }
@@ -6255,6 +6340,32 @@ function reviewBar() {
 
 /* ---- the two ways in ---- */
 
+/** The selected passage as the DOCUMENT holds it, flattened by the same function that
+    will look for it again.
+
+    DELIBERATELY NOT `sel.toString()`, AND THIS IS gc-aor. A selection stringifies to what
+    the screen SHOWS, and the screen shows what CSS made of it: browsers apply
+    `text-transform` when a selection is turned into text, because that string is meant
+    for the clipboard. `.plan-sec-head` is uppercased in app.css, so highlighting the
+    heading at the top of a plan — "Proposed plan", the first line of the document and a
+    perfectly reasonable thing to comment on the whole plan against — produced a quote of
+    "PROPOSED PLAN". Those characters are on no node and in no field, so the note could
+    never be placed, and the first review anybody wrote reported that it had no place in
+    the plan it was written on.
+
+    A Range does no such thing: it is the tree, not the rendering. Cloning it and
+    flattening the clone through rvTextNodes/rvIndex means the quote is produced by the
+    same code that produces the text it is later searched in — including the space those
+    two put between one block and the next, and including what neither of them will quote
+    (a diagram's picture, a note card, the clipped notice). One function decides what the
+    text of a passage is, on both sides, which is the property this whole section rests
+    on. */
+function rvRangeText(range) {
+  const box = document.createElement("div");
+  box.append(range.cloneContents());
+  return rvFlat(rvIndex(rvTextNodes(box)).text);
+}
+
 /** The passage under the selection, or null. Read on `selectionchange` and KEPT, because
     pressing the bar's own button collapses the selection before the click is delivered —
     so the button acts on what was last seen rather than on what is left by then. */
@@ -6264,14 +6375,22 @@ function rvSelection() {
   if (!sel || !host || sel.isCollapsed || !sel.rangeCount) return null;
   const range = sel.getRangeAt(0);
   if (!host.contains(range.commonAncestorContainer)) return null;
-  const quote = rvFlat(sel.toString());
+  const node = range.startContainer;
+  const el = node.nodeType === 1 ? node : node.parentElement;
+  const sec = el && el.closest(".plan-sec");
+  // A drag that runs out of one field and into the next is one gesture but two passages,
+  // and a note carries ONE field — so the quote stops where the field does. Left whole it
+  // would be a passage that is in no single field and therefore findable in none of them:
+  // a note that could never be placed, which is the failure this bead is about. The bar
+  // shows what will be quoted before anything is written, so what is taken is what was
+  // read back.
+  const want = range.cloneRange();
+  if (sec && !sec.contains(range.endContainer)) want.setEnd(sec, sec.childNodes.length);
+  const quote = rvRangeText(want);
   if (quote.length < 3) return null;
   if (quote.length > RV_QUOTE_MAX) {
     return { quote: "", long: quote.length };
   }
-  const node = range.startContainer;
-  const el = node.nodeType === 1 ? node : node.parentElement;
-  const sec = el && el.closest(".plan-sec");
   const block = rvBlocks().findIndex((b) => b.el.contains(node) || b.el === el);
   return { quote, field: (sec && sec.dataset.field) || "",
     label: planLabel((sec && sec.dataset.field) || ""), block: block < 0 ? null : block };
