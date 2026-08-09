@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import answers
 import beads
+import close
 import graph
 import history
 import queued
@@ -195,6 +196,18 @@ def prose(backlog_block):
       wp-98   town has ever written are, which is why that tab opens on the ones that
       ma-9    are not — so three of these carry a plan into the closed column, in three
               different rigs, and the default filter has something real to hold back.
+              Since gc-43d each of them also carries a STANDING, which is what that
+              filter actually reads: hq-33p is filed `delivered` and ma-9 is filed
+              `superseded by ma-12` (both by close.render(), so the fixture cannot
+              disagree with the format), while wp-98 is left unfiled — closed three
+              hours ago and therefore still in the reading list on the recency default.
+      ma-7    THE CASE gc-43d WAS FILED FOR, and the one its acceptance names: a closed
+              DIAGNOSIS bead whose whole deliverable is the analysis in its design
+              field, closed from a terminal fourteen hours ago with nobody having filed
+              what kind of closure it was. It is the plan the operator went looking for
+              and could not find. It must be in the index at a glance, marked as an
+              unfiled recent closure — and pushing its `hours` past PLAN_FRESH must drop
+              it into history, which is the other half of that default.
 
     Most beads carry nothing, which is also true of most real beads: the pane says so
     rather than drawing four empty headings."""
@@ -570,7 +583,74 @@ OPEN QUESTIONS
                               "crash; the case is covered by a test on both platforms.",
                 "notes": "The payload is empty when the sender omits `data` entirely, "
                          "which the marketing tool does on every silent push.",
-                "reason": "Merged in #471.",
+                # The whole close reason, marker included — the pane and the plan
+                # document read this field, and the Plans tab reads the kind off its
+                # first line. The panel beside it carries the same string clipped.
+                "reason": close.render(
+                    "superseded", "ma-12",
+                    "The crash and the cold start are the same startup path — the "
+                    "payload guard belongs in the same rewrite. ma-12 carries both."),
+            },
+            # gc-43d's acceptance case. A closed plan whose CONTENT is the deliverable:
+            # a diagnosis, a ranked shortlist, and an explicit instruction to build
+            # nothing until somebody picks. Long, because the length is the point — this
+            # is the shape of document the Plans tab used to lose the moment its bead
+            # was closed, and reading it is what proves it is not lost any more.
+            "ma-7": {
+                "desc": "Hits register and damage applies, but nothing about a hit "
+                        "FEELS like one. Three separate reports use the word "
+                        "\u201cfloaty\u201d. This bead is a diagnosis, not a fix: "
+                        "nothing gets built until one of the options below is picked.",
+                "design": """DIAGNOSIS
+
+Recorded 40 hits at 240fps and stepped through them frame by frame. The damage
+number is correct, the hit registers on the right frame, and the animation plays.
+What is missing is that nothing else in the scene acknowledges the hit at all.
+
+Four separate systems are silent, and they are silent for four different reasons:
+
+  1. HIT PAUSE — there is none. The reference games all freeze both actors for
+     2-5 frames on a connect. We run `Time.timeScale` untouched, so the swing
+     passes through the target at constant speed and the eye reads it as a miss
+     that happened to reduce a number.
+
+  2. KNOCKBACK — applied to the ragdoll, which is disabled until death. The
+     living zombie has a NavMeshAgent that overrides the transform every
+     FixedUpdate, so the impulse is written and then discarded in the same frame.
+     This is why heavy hits and light hits look identical.
+
+  3. CAMERA — no shake, no punch, no FOV kick. The camera rig has a shake
+     channel and nothing writes to it.
+
+  4. AUDIO — one impact sample, no variation, no low end. It sits at -18dB under
+     the music bed and is inaudible in a fight with three zombies in it.
+
+RANKED SHORTLIST — pick ONE, and the rest stay filed
+
+  A. HIT PAUSE ALONE. Two days. Scales `Time.timeScale` to 0.05 for 3 frames on
+     a connect, on a coroutine that cannot stack. Highest feel per hour of work
+     by a wide margin, and it is reversible in one line. Risk: interacts with
+     the fixed timestep, so the physics tick has to be scaled with it or the
+     zombies teleport on resume.
+
+  B. HIT PAUSE + CAMERA PUNCH. Four days. A adds a 0.3-unit camera kick along
+     the hit normal with a 120ms settle. This is what the reference footage
+     actually reads as, and it is the option I would pick.
+
+  C. THE LOT, INCLUDING KNOCKBACK. Two weeks, and it is a NavMeshAgent rewrite
+     rather than a feel task — the agent has to be disabled and re-enabled
+     around an impulse window, and every pathing bug in the game gets a second
+     chance during it. Not recommended as a first move.
+
+WHAT I AM NOT DOING
+
+Nothing, until somebody picks. B is a recommendation and not a decision, and
+option C in particular is a rewrite wearing a feel task\u2019s clothes.""",
+                "acceptance": "Not applicable — the deliverable is this analysis and a "
+                              "decision on A, B or C. A follow-up bead carries whatever "
+                              "is picked.",
+                "reason": "Investigation complete. The ranked shortlist is in the plan "
+                          "— nothing is built until one is picked.",
             },
             "ma-18": {
                 "desc": "Push tokens are not re-registered after a device restore, so "
@@ -626,9 +706,9 @@ def _history():
     plans somebody currently has open — at most history.MAX_PLANS of them — because a
     `bd history` per plan in town is unaffordable on a cadence. There is no scheduler in
     demo and nothing to renew a lease, so every plan is seeded instead and the tab can
-    be explored. One is deliberately left out (mobile_app's ma-9), because "the console
-    has not read this one yet" is a real state a live reader sees for a second after
-    picking a plan, and it needs to be reachable here too.
+    be explored. Two are deliberately left out (mobile_app's ma-9 and ma-7), because "the
+    console has not read this one yet" is a real state a live reader sees for a second
+    after picking a plan, and it needs to be reachable here too.
 
     Five cases are load-bearing:
 
@@ -650,6 +730,12 @@ def _history():
       billing_api/ba-34  a sentence REWORDED rather than added to, which is the case the
                          word-level diff exists for. gc-cmk's markdown plan, so the two
                          renderers are checked on one bead.
+      town/hq-33p        a plan the console itself CLOSED (gc-43d), so the closure shows
+                         up in the decisions list beside every other decision — which is
+                         that bead's part 4, and the reason a closure is a comment and
+                         not only a field. The version beside it shows the same closure
+                         from the other side: status moving to closed and the reason
+                         being written, marker and all.
     """
     freeze_was = (
         "Three rigs want to cut a release in the same week and two of them share a\n"
@@ -720,9 +806,11 @@ def _history():
                 _rev("mayor", {"status": {"kind": "value", "was": "in_progress",
                                           "now": "closed"},
                                "reason": history._field_diff(
-                                   "reason", "",
-                                   "Fixed in gt 0.9.4 — the retry loop was re-sending "
-                                   "the notification instead of the escalation.")},
+                                   "reason", "", close.render(
+                                       "delivered", "",
+                                       "Fixed in gt 0.9.4 — the retry loop was "
+                                       "re-sending the notification instead of the "
+                                       "escalation."))},
                      days=2),
                 _first("mayor", ["design"],
                        {"title": "Escalations were mailed twice on every retry",
@@ -733,6 +821,16 @@ def _history():
                  "Confirmed against the patrol log: 41 duplicate notifications, 0 "
                  "escalations delivered, over four days.",
                  {"days": 5}),
+                # gc-43d part 4: closing is the most consequential decision a plan
+                # gets, so it lands in this list beside every other one. Written by
+                # close._record() rather than pasted in — the same bargain _decisions()
+                # makes with the classifier, so the record and the reader cannot drift.
+                (beads.ACTOR,
+                 close._record("hq-33p", "delivered", "",
+                               "Fixed in gt 0.9.4 — the retry loop was re-sending the "
+                               "notification instead of the escalation.",
+                               _ago(days=2), "127.0.0.1"),
+                 {"days": 2}),
             ]),
         },
         "web_platform/wp-110": {
@@ -1261,9 +1359,14 @@ def fixtures():
             # A FINISHED plan. Most plans a town has ever written are this — see the
             # note in the Plans tab's section of app.js — so the fixture has to carry
             # enough of them for the default filter to visibly hold something back.
+            # ...and FILED, by the console's own close form (gc-43d): the marker on
+            # the first line is what takes it out of the reading list, where an
+            # unfiled closure two days old would still be sitting.
             _bead("hq-33p", "Escalations were mailed twice on every retry", "bug", 1,
-                  "closed", plan=True, reason="Fixed in gt 0.9.4 — the retry loop was "
-                  "re-sending the notification instead of the escalation.", days=2),
+                  "closed", plan=True, reason=close.render(
+                      "delivered", "",
+                      "Fixed in gt 0.9.4 — the retry loop was re-sending the "
+                      "notification instead of the escalation."), days=2),
         ], scaffolding=2),
         _backlog_rig("web_platform", [
             _bead("wp-110", "Design system: consolidate 6 button variants into 2", "epic",
@@ -1354,8 +1457,27 @@ def fixtures():
             # the one a viewer that only reads edges misses entirely.
             _bead("ma-18", "Push tokens are not re-registered after a restore", "bug", 2,
                   "blocked", hours=30),
+            # FILED AS SUPERSEDED (gc-43d), which is the one standing that has two
+            # ends: this plan points at ma-12 and ma-12's document points back, so a
+            # plan that was folded into another is findable from the one that ate it.
             _bead("ma-9", "Fix crash on empty push payload", "bug", 1, "closed",
-                  plan=True, reason="Merged in #471.", days=1),
+                  plan=True, reason=close.render(
+                      "superseded", "ma-12",
+                      "The crash and the cold start are the same startup path — the "
+                      "payload guard belongs in the same rewrite. ma-12 carries both."),
+                  days=1),
+            # THE CASE gc-43d WAS FILED FOR, and the one the acceptance names: a
+            # DIAGNOSIS bead whose deliverable was the analysis. The agent did exactly
+            # what it was told, wrote the findings into the plan and closed the bead
+            # because its work was finished — and nobody filed the closure, because it
+            # was closed from a terminal like almost every bead in any town. Closed
+            # fourteen hours ago and unfiled, so the Plans tab keeps it in the reading
+            # list on the recency default and says out loud that nobody filed it.
+            # Change `hours` to anything past PLAN_FRESH and it must drop into history,
+            # which is the other half of the same default.
+            _bead("ma-7", "Combat feel: why hits do not land", "bug", 1, "closed",
+                  plan=True, reason="Investigation complete. The ranked shortlist is in "
+                  "the plan — nothing is built until one is picked.", hours=14),
             # Closed with no reason recorded — most beads are. It has nothing under the
             # fold, so it must draw as a row rather than as a button onto an empty box.
             _bead("ma-4", "Bump the crash reporter past the 3.x deprecations", "chore", 3,

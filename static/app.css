@@ -896,6 +896,29 @@ main { max-width: 1400px; margin: 0 auto; padding: 18px 16px 28px; }
   background: color-mix(in srgb, var(--red) 8%, transparent);
   border: 1px solid color-mix(in srgb, var(--red) 40%, transparent);
 }
+/* ---------- the closing form's reading pass (gc-43d) ----------
+   What the console made of the typed reason, and the two controls that confirm or
+   correct it. Deliberately NOT `.form-clash`'s red: nothing has gone wrong and nothing
+   has been written yet — this is the console showing its working before it acts, and
+   red is a currency spent on writes that did not land. */
+.close-read {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 11px 12px; border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--blue) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--blue) 35%, transparent);
+}
+.close-read-head {
+  font-size: 11.5px; font-weight: 650; text-transform: uppercase; letter-spacing: .06em;
+  color: var(--muted);
+}
+/* The sentence the operator is confirming, and the only thing in this block that is
+   sized to be read rather than scanned. */
+.close-read-q { font-size: 13.5px; line-height: 1.5; }
+.close-read .form-actions { margin: 0 0 0 auto; }
+/* The act that ends a bead, beside the three that describe one. It keeps `.btn`'s shape
+   — it is not a danger button, because it is a form and not a fire — and only leans on
+   the border, which is the same weight `.badge.warn` uses to mean "look at this". */
+.btn.small.end { border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
 .form-clash h4 { font-size: 13px; color: var(--red); }
 .form-clash > p { margin-top: 5px; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
 .clash { margin-top: 10px; }
@@ -1052,6 +1075,52 @@ main { max-width: 1400px; margin: 0 auto; padding: 18px 16px 28px; }
   border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
 }
 .plan-beat-said { flex: 1 1 240px; font-size: 12.5px; line-height: 1.5; }
+/* ---------- what a closed plan is still for (gc-43d) ----------
+   A quiet block rather than a loud one. Nothing has gone wrong when a plan is closed —
+   the point is only that "closed" alone has already sent one live document out of
+   sight, so the standing, the reason and both ends of a supersession are said here in
+   words. Neutral surface, not a colour, because the badge beside it carries whatever
+   colour there is and the sentence has to work without it. */
+.plan-stand {
+  margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-sm);
+  background: var(--surface-2); border: 1px solid var(--border-soft);
+}
+.plan-stand-head {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px;
+  font-size: 12.5px; line-height: 1.5; color: var(--muted);
+}
+.plan-stand-link { margin-top: 8px; }
+/* The reason as it was written. A `.prose-box`, so it scrolls rather than clips and
+   carries the keyboard with it — the recovery path CLAUDE.md's third constraint asks
+   for, and the same one every other block of borrowed prose on this page uses. */
+.plan-stand-why { margin-top: 8px; max-height: 200px; }
+/* One end of a supersession. A button when the plan at the other end is on this tab and
+   flat text when it is not, exactly like `.pane-link` — a control that looks live and
+   does nothing is worse than a sentence. */
+.plan-jump {
+  display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 6px;
+  max-width: 100%; padding: 6px 9px; text-align: left; font-size: 12.5px;
+  background: var(--surface); border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm); color: inherit; cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.plan-jump:hover { border-color: var(--faint); }
+.plan-jump:focus-visible { outline: 2px solid var(--blue); outline-offset: -3px; }
+.plan-jump.is-flat { cursor: default; color: var(--muted); }
+/* The standing badge, on index rows and in the block above. Colour is never the carrier
+   — `standingWords()` puts the same fact in words inside the badge itself — so these
+   only separate the two that keep a plan in the reading list from the two that file it
+   away, and the dashed border says "nobody filed this" a second way. */
+.badge.stand { text-transform: none; letter-spacing: 0; }
+.badge.st-reading {
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+  border-color: color-mix(in srgb, var(--blue) 40%, transparent); color: var(--blue);
+}
+.badge.st-superseded {
+  background: color-mix(in srgb, var(--purple) 14%, transparent);
+  border-color: color-mix(in srgb, var(--purple) 40%, transparent); color: var(--purple);
+}
+.badge.stand.is-unfiled { border-style: dashed; }
 .plan-sec { margin-top: 22px; }
 /* --muted, where the same uppercase label elsewhere on the page is --faint: those name
    an excerpt inside a row, this one names the field somebody came here to read, and
