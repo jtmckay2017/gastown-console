@@ -421,15 +421,46 @@ function render() {
   renderTrail();
 }
 
+/* The three service chips, and the one rule they were missing (gc-5x4, defect 1).
+
+   These are the most important state in the console — the topbar of every tab, on every
+   page — and until that bead a stopped daemon differed from a running one by a SIX PIXEL
+   dot changing from green to red, plus the disappearance of a pid. A removal is the one
+   change a reader never notices. Nothing anywhere said "stopped", so the operator parked
+   his town and could not tell from the page that he had.
+
+   Every other surface in this console already follows the rule this one did not: the
+   journey strip puts the phase in words because "the glyph is aria-hidden and the colour
+   is a class", standingWords() puts the fact inside the badge, and every status dot on
+   the page sits beside the same status spelled out. So the chip carries the WORD and the
+   colour is reinforcement. Turn the page greyscale and a stopped daemon is still obvious.
+
+   THREE STATES AND NOT TWO. `running` is absent both before the status read lands and if
+   gt ever stops carrying it, and "stopped" is a claim this console has no business making
+   about a service it has not looked at — that would be the same optimism as the old chip,
+   pointed the other way. So an unread panel says so. */
+const SVC_WORDS = { true: ["on", "running"], false: ["off", "stopped"] };
+
+function svcChip(name, up, extra, read) {
+  const [dot, word] = read ? SVC_WORDS[!!up] : ["", "not read yet"];
+  return `<span class="svc${up === false && read ? " is-down" : ""}">
+    <i class="dot ${dot}" aria-hidden="true"></i>
+    <span class="svc-name">${esc(name)}</span>
+    <span class="svc-state">${esc(word)}</span>
+    ${extra ? `<span class="muted">${esc(extra)}</span>` : ""}</span>`;
+}
+
 function renderTop(s) {
   $("#town-name").textContent = s.location || "—";
+  // The panel rather than the field: `s.daemon` missing means the read has not landed,
+  // and every chip is then unknown together rather than three of them reading "stopped".
+  const read = dataOf("status", null) !== null;
   const svc = [
     ["daemon", s.daemon?.running, s.daemon?.pid ? `pid ${s.daemon.pid}` : ""],
     ["dolt", s.dolt?.running, s.dolt?.port ? `:${s.dolt.port}` : ""],
     ["tmux", s.tmux?.running, s.tmux?.session_count ? `${s.tmux.session_count} sessions` : ""],
   ];
-  $("#services").innerHTML = svc.map(([n, up, extra]) =>
-    `<span class="svc"><i class="dot ${up ? "on" : "off"}"></i>${esc(n)}${extra ? ` <span class="muted">${esc(extra)}</span>` : ""}</span>`).join("");
+  $("#services").innerHTML = svc.map(([n, up, extra]) => svcChip(n, up, extra, read)).join("");
 }
 
 /** A dog's tmux session. `gt dog list --json` names none, so match the pack against
@@ -459,6 +490,14 @@ function allAgents(s) {
     (r.agents || []).map((a) => ({ ...a, rig: r.name, source: "gt status" })));
   const claimed = new Set([...town, ...rigged].map((a) => a.session).filter(Boolean));
 
+  // ...unless tmux itself is stopped, and then there are no sessions to have missed.
+  // The fallback below trusts `gt dog list` when the pane read is empty, because an
+  // empty pane read is usually the console's problem rather than the town's — but when
+  // the status read says the session server is down it is the town's, and three dogs
+  // reported as up in a town with no tmux is the same overstatement as counting polecat
+  // identities as polecats (gc-5x4, defect 4). Undefined stays trusting: not knowing
+  // whether tmux is up may not become a claim that it is down.
+  const sessions = s.tmux?.running !== false;
   const dogs = (dataOf("dogs", []) || []).map((d) => {
     const session = dogSession(d.name, panes);
     if (session) claimed.add(session);
@@ -466,7 +505,7 @@ function allAgents(s) {
     // dogs that exist — trust it rather than reporting the whole pack never started.
     return {
       name: d.name, address: "", rig: "town", role: "dog", session,
-      running: !read || !!session, state: d.state || "", has_work: false,
+      running: sessions && (!read || !!session), state: d.state || "", has_work: false,
       unread_mail: 0, last_active: d.last_active, source: "gt dog list",
     };
   });
@@ -523,6 +562,21 @@ function renderKpis(s) {
   // the sub-line here, in the same two words the Work tab's verdict box uses.
   const q = dataOf("queue", null);
   const scheduled = num(q?.totals?.queued);
+  // Every reason the town cannot dispatch, decided by the read (queued.py) and never
+  // here. "paused" used to fall through this card's styling to the empty string — no
+  // alert, no emphasis — and appear lower-cased in a grey sub-line beside "4 of 4 slots
+  // free", which reads as spare capacity rather than as a dead stop (gc-5x4, defect 2).
+  // A town where nothing can dispatch is not a neutral condition.
+  const stops = q?.stops || [];
+  // ...and both of them when both are true, which is the same defect one further on: the
+  // read no longer picks a winner, so this must not re-introduce one.
+  const stopWords = stops.map((s) => s.what).join(" · ");
+  // Polecats, which the Rigs card used to report as a flat "13 polecats" while zero were
+  // alive — the same lie the Agents tab already stopped telling (see the note on `busy`
+  // above), one card over. gt's `running` on a rig agent is whether it holds a live
+  // session, which is exactly the identity/alive distinction this card was blurring.
+  const pc = agents.filter((a) => a.role === "polecat");
+  const crew = agents.filter((a) => a.role === "crew");
   const cards = [
     { v: `${busy}/${agents.length}`, l: "Agents working", cls: busy ? "good" : "",
       sub: `${up} up${stuck ? ` · ${stuck} with input staged` : ""}` },
@@ -530,10 +584,22 @@ function renderKpis(s) {
       sub: `${worked} being worked${blocked ? ` · ${blocked} blocked` : ""}`
         + `${convoys ? ` · ${convoys} convoy${convoys === 1 ? "" : "s"}` : ""}` },
     { v: scheduled, l: "Scheduled",
-      cls: q?.state === "no-daemon" ? "alert" : q?.state === "dispatching" ? "good" : "",
-      sub: q ? `${q.headline.toLowerCase()} · ${num(q.capacity?.free)} of ${num(q.capacity?.max)} slots free`
-        : "queue not read yet" },
-    { v: num(s.summary?.rig_count), l: "Rigs", sub: `${num(s.summary?.polecat_count)} polecats · ${num(s.summary?.crew_count)} crew` },
+      cls: stops.length ? "alert" : q?.state === "dispatching" ? "good" : "",
+      // The stop leads and the capacity follows it, because the capacity is the thing
+      // that reads as fine: "4 of 4 slots free" in front of "paused" is a town with room
+      // to spare, and the same two facts the other way round is a town that has stopped.
+      sub: !q ? "queue not read yet"
+        : `${stopWords || q.headline.toLowerCase()} · ${num(q.capacity?.free)} of ${
+          num(q.capacity?.max)} slots free` },
+    // The number says what it counts. A capacity figure implies live agents, so it
+    // counts live agents — and the identities it is out of are still on the row, since
+    // "2 of 16" is the fact and neither half of it is.
+    { v: num(s.summary?.rig_count), l: "Rigs",
+      sub: pc.length || crew.length
+        ? `${pc.filter((a) => a.running).length} of ${pc.length} polecats up · `
+          + `${crew.filter((a) => a.running).length} of ${crew.length} crew up`
+        : `${num(s.summary?.polecat_count)} polecat identities · `
+          + `${num(s.summary?.crew_count)} crew · none carried in this read` },
     { v: num(ready.summary?.total), l: "Ready work", sub: `P1 ${num(ready.summary?.p1_count)} · P2 ${num(ready.summary?.p2_count)}` },
     { v: num(s.summary?.active_hooks), l: "Active hooks", sub: "work on an agent" },
     { v: esc_.length, l: "Escalations", cls: esc_.length ? "alert" : "", sub: esc_.length ? "needs a human" : "clear" },
@@ -593,6 +659,23 @@ function rigAgents(r, ctx) {
   }).join("");
 }
 
+/** "2 of 9", for a role on one rig — never a bare count of identities (gc-5x4, defect 4).
+
+    A registry identity and a live agent are different things and this row was drawing
+    only the first: nine polecats on a rig where every sandbox and session is gone is a
+    true statement about the directory and a false one about the town. gt carries
+    `running` per agent, so the row says both numbers and neither can be misread as the
+    other. If gt ever stops naming the agents, the count it does carry is drawn with the
+    word "registered" on it rather than silently becoming a claim about who is up. */
+function upStat(r, role, count, label) {
+  const of = (r.agents || []).filter((a) => a.role === role);
+  if (!of.length) return `<span class="stat"><b>${num(count)}</b><span>${
+    esc(label)} registered</span></span>`;
+  const up = of.filter((a) => a.running).length;
+  return `<span class="stat ${up ? "" : "is-none"}"><b>${up} of ${of.length}</b>
+    <span>${esc(label)} up</span></span>`;
+}
+
 function rigRow(r, m, ctx) {
   const hooks = (r.hooks || []).filter((h) => h.has_work).length;
   // Parked is a decision, not a fault — grey, and named. Red is reserved for a rig
@@ -610,8 +693,8 @@ function rigRow(r, m, ctx) {
       <span class="rig-stats">
         <span class="stat"><b>${r.has_witness ? "●" : "○"}</b><span>witness ${esc(m.witness || (r.has_witness ? "present" : "none"))}</span></span>
         <span class="stat"><b>${r.has_refinery ? "●" : "○"}</b><span>refinery ${esc(m.refinery || (r.has_refinery ? "present" : "none"))}</span></span>
-        <span class="stat"><b>${num(r.polecat_count)}</b><span>polecats</span></span>
-        <span class="stat"><b>${num(r.crew_count)}</b><span>crew</span></span>
+        ${upStat(r, "polecat", r.polecat_count, "polecats")}
+        ${upStat(r, "crew", r.crew_count, "crew")}
         <span class="stat"><b>${hooks}</b><span>hooks with work</span></span>
       </span>`,
     detail: `<div class="rig-roster">${rigAgents(r, ctx)}</div>` + detailGrid([
@@ -1176,7 +1259,14 @@ function renderFlight() {
 /* verdict -> how it is drawn. Grey is a deliberate state (paused, empty, direct
    dispatch off) exactly as a parked rig is grey: a decision, not a fault. Yellow is
    the town being busy or blocked, which is normal and still worth reading. Red is
-   reserved for the one case where something is actually broken. */
+   reserved for the one case where something is actually broken.
+
+   `paused` keeps its grey — a pause IS a decision — but it no longer keeps the whole
+   badge row to itself. A town can be stopped twice over and used to report only the
+   first stop it matched, which was the milder and more reversible one (gc-5x4). The
+   read now carries every stop and the state is the WORST of them, so paused-with-no-
+   daemon lands on `no-daemon` here and is drawn as the broken thing it is, with both
+   stops named beside the headline in words. */
 const QUEUE_STATES = {
   dispatching: { dot: "busy", cls: "is-moving" },
   empty: { dot: "done", cls: "is-idle" },
@@ -1208,9 +1298,9 @@ function queueBanner(q) {
   return `
     <div class="qstate ${look.cls}" role="group" aria-label="Dispatch state">
       <div class="qstate-head">
-        <i class="dot ${look.dot}"></i>
+        <i class="dot ${look.dot}" aria-hidden="true"></i>
         <strong>${esc(q.headline || "Scheduler")}</strong>
-        ${q.paused ? '<span class="badge warn">paused</span>' : ""}
+        ${(q.stops || []).map((s) => `<span class="badge bad">${esc(s.what)}</span>`).join("")}
         ${q.last_dispatch_at
           ? `<span class="muted">last dispatch ${esc(ago(q.last_dispatch_at))}</span>` : ""}
       </div>
@@ -2719,9 +2809,38 @@ function beadActs(hostName) {
          describe things, and it opens a form rather than firing: the plan has to be read
          on the way through. On the Plans tab that is stronger rather than weaker — the
          plan is right there — and it is still not one press. -->
-    ${CAN_DISPATCH ? '<button type="button" class="btn small go" data-form="dispatch">'
-    + "Approve &amp; dispatch</button>" : ""}
+    ${CAN_DISPATCH ? dispatchAct() : ""}
   </div>`;
+}
+
+/** The approval control, or the sentence that replaces it (gc-5x4, defect 5).
+
+    A town whose scheduler is paused, or whose daemon is stopped, queues a sling and
+    never comes for it — verified in the fork's own source, and the whole argument is in
+    `queued.stops()` and `dispatch.blocked()`. So the press is not offered. That is the
+    bargain gc-7xg already struck for Run the latest, where a declared-but-unrunnable rig
+    says so rather than offering a button whose only outcome is a refusal.
+
+    IT IS A SENTENCE AND NOT A DISABLED BUTTON. A control that greys out and explains
+    itself on hover explains itself to a mouse and to nobody else, and this console is
+    read on a phone (gc-uu8). The sentence names each stop and the command that clears it,
+    because the operator reading this is the person who can clear it.
+
+    THE SERVER DECIDES ANYWAY. dispatch.py refuses off the same list, so this is the
+    console being honest rather than the console being safe — a stale page cannot smuggle
+    an approval past a stop, and the two agree by construction because they read the one
+    list the `queue` panel carries. An unread queue draws the button: not knowing is not a
+    stop, and the server turns that half into a press-through instead. */
+function dispatchAct() {
+  const stops = (dataOf("queue", null) || {}).stops || [];
+  if (!stops.length) {
+    return '<button type="button" class="btn small go" data-form="dispatch">'
+      + "Approve &amp; dispatch</button>";
+  }
+  return `<span class="act-why">Nothing dispatches in this town right now — ${
+    esc(stops.map((s) => s.what).join(", and "))}. Approving would queue a bead that
+    nothing comes for. Clear ${stops.length > 1 ? "them" : "it"} with ${
+  stops.map((s) => `<code class="mono">${esc(s.fix)}</code>`).join(", then ")}.</span>`;
 }
 
 /** One form at a time across the whole console, and the refusal says so wherever the

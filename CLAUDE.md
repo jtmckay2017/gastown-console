@@ -243,7 +243,25 @@ above it: check a change against every line here before you claim it is done.
 - **Contrast and theme.** Legible in **both** themes; there is a toggle and both are used.
   Colour is never the only carrier of meaning: a blocked bead is red *and* dashed *and*
   flagged (`graph.py` `_node()`, `.g-block` in `app.css`), and every status dot sits beside
-  the same status in words.
+  the same status in words. **The topbar's three service chips were the one place this was
+  never applied** (gc-5x4), and they are the most important state in the console — every
+  tab, every page. A stopped daemon differed from a running one by a six-pixel dot changing
+  colour and by a pid *disappearing*, which is the one change a reader never notices; the
+  operator parked his town and could not tell from the page that he had. The chip carries
+  the word now — `daemon stopped` / `daemon running pid 57243` — and the colour is
+  reinforcement. Three states and not two: before the `status` read lands it says so,
+  because "stopped" about a service nobody has looked at is the same optimism pointed the
+  other way. **The greyscale test is the check**: turn the page monochrome and every stop
+  on it must still be a sentence.
+- **A count may not imply liveness unless it counts what is alive** (gc-5x4). This is that
+  rule applied to numbers rather than to colour, and it is the same failure the Agents tab
+  already fixed once — `renderKpis` carries the note that "counting gt's `state='working'`
+  here was the same lie in a bigger font". The Rigs card said "13 polecats" with zero alive:
+  thirteen registry identities whose sandboxes and sessions were gone. Counts say what they
+  count — `2 of 16 polecats up`, and `0 polecats registered` where gt named no agents to
+  count. The same applies to a fallback: the dog pack is trusted when the pane read is
+  empty, because an empty pane read is usually the console's problem — but not when the
+  status read says tmux is stopped, which is the town's.
 - **Screen-reader sanity.** Meaningful names on controls and diagrams. An SVG gets a role and
   an `aria-label` — but note `role="img"` makes its children presentational, which is why the
   figures are `role="group"` now that the nodes inside them are controls. Decorative glyphs
@@ -348,8 +366,11 @@ did not.
 So `plan-respond` appends ONE comment saying who was sent to answer the review, why that
 role, and the work order they were sent. It is in this table rather than beside the two
 loopback-only rows for `bead-review`'s reasons exactly — append-only, no field a plan is
-written in, the same two checks — and it is there **because it does not sling**, which is
-the argument rather than a detail of it.
+written in, the same two checks — and it is there **because it cannot make a bead
+dispatchable**, which is the argument rather than a detail of it. (It said "because it does
+not sling" until 2026-08-12; see the correction four paragraphs down. What it starts is
+review-only and enumerated in a test — the property was never "no subprocess", it was
+"nothing here can become an implementation".)
 
 The obvious build was to reuse `dispatch` and put "please only revise the plan" in the
 message. That is the bug this bead was filed *about*. Two hours before it was written a
@@ -369,7 +390,19 @@ reasons, either sufficient on its own: `dispatch` is loopback-only and permanent
 the operator reads plans on a phone, so a responder built on it would silently do nothing
 for every review written from the sofa; and gc-ljj already settled that the wake after a
 review is `POST /api/mail`, posted separately and second, so waking an agent stays the one
-write that has ever meant that. This module picks, records and writes the letter. It sends
+write that has ever meant that. **That argument was overtaken on 2026-08-12 and the shape
+of it survived**: mail turned out to be a mechanism for waking an agent and not for
+starting work, so a review still reached a coordinator that had to be poked (hq-56kp), and
+`respond.py` now starts the revision itself — `gt sling mol-plan-revise --on <bead> <rig>`
+for a rig bead, `gt dog dispatch` for a town one. What did NOT change is the thing this
+paragraph is about: the startable set is exactly two review-only things, asserted in
+`test_planning_only.py` so that adding a third is a deliberate act with a failing test
+attached. It is still not `dispatch`, still not `mol-polecat-work`, and still cannot make a
+bead dispatchable. Read that test and `respond.py`'s header together before touching either.
+And since gc-5x4 it inherits `dispatch`'s fifth check as well, answered the other way: a
+town that cannot dispatch does not get a rig sling, and the response says so rather than
+claiming a revision started — reporting rather than refusing, because refusing would throw
+away the review this whole path exists to deliver. This module picks, records and writes the letter. It sends
 nothing.
 
 What is asked-for rather than enforced is the scope itself, and `respond.py`'s header says
@@ -483,12 +516,36 @@ touch any of it. Four guards hold it up and **none of them is optional**:
    bead that was already approved, is already on a hook, or has no plan written on it at all
    takes a second deliberate press with the reason printed above the button.
 
+**And a fifth check, which asks about the TOWN rather than about the plan** (gc-5x4). The four
+above ask whether an approval is sound. This one asks whether the dispatch it authorises can
+happen at all, and until that bead nothing asked: with the scheduler paused, this endpoint
+recorded an approval, ran `gt sling`, watched it queue a bead nothing was draining, and
+reported success. The operator had approved a plan and put an agent on nothing.
+
+It is a **refusal and not a confirmation**, which is the bargain gc-7xg already struck for Run
+the latest — a declared-but-unrunnable rig says so instead of offering a press — and the
+control is *absent* on the page for the same reason, replaced by the stop and the command that
+clears it. What it refuses on is **not decided in `dispatch.py`**: `queued.stops()` owns "can
+this town dispatch", read off the `queue` panel the page drew, so the button and the endpoint
+cannot disagree. **Ignorance is not a refusal**: a queue panel that never landed joins guard
+4's reasons and takes a deliberate second press, because one failed read may not wall off the
+only dispatch path in the console.
+
+Two boundaries in it are facts about `gt`, read out of the fork's source rather than assumed,
+and a change that drops either one breaks the check by making it fire where it should not:
+**direct dispatch** (`scheduler.max_polecats <= 0`) never touches the scheduler — a sling
+spawns the polecat itself, so neither stop applies — and a **dog** is not a rig polecat slot,
+so a paused scheduler does not hold one. `respond.py` inherits the same check and answers it
+differently on purpose; see its row in the table below.
+
 **Permanently out of scope, and not by omission:** auto-approve, batch approve, approve on a
 timer, or any dispatch triggered by a condition rather than a human pressing a button for one
 bead. `plan-respond` (the ninth row) is not an exception to this and should not be read as
-one: it fires when a human presses Send on one plan's review, it writes a comment, and the
-thing it wakes is woken by mail — it never reaches `gt sling`, and nothing in it can make a
-bead dispatchable. If it ever grows a sling, it grows all four guards above with it. This town spent 2026-08-07 cataloguing threshold-triggered destructive actions (hq-y89,
+one: it fires when a human presses Send on one plan's review, and what it starts is one of
+exactly two review-only things named in `test_planning_only.py` — never `mol-polecat-work`,
+and nothing in it can make a bead dispatchable. It is *a human pressing a button for one
+bead*, which is the line this paragraph draws; a timer, a threshold or a batch on this path
+would need all four guards above. This town spent 2026-08-07 cataloguing threshold-triggered destructive actions (hq-y89,
 hq-97l, hq-g7g); hq-ayx is the finding that ties them together, and a timer that slings would
 contradict it directly.
 
@@ -634,7 +691,7 @@ Other things not to erode:
 | Path | What it is |
 |---|---|
 | `server.py` | HTTP handlers + the refresh scheduler + `READS`/`WRITE_ACTIONS`. ~580 lines, most of it comment, and it should not grow much: handlers, the scheduler, the two tables, nothing else. Anything a handler needs to *know* belongs in the module that owns the read — or, for a write, the one that owns the write. `write_bead()` is the shape to copy: resolve, delegate, fold the answer into the cache, mark due. It also owns the one thing that is decided by where the console is bound — `LOCAL`, and the four places it shows up: the allowlist (two entries now), `_page()`, the `latest` read, and the startup banner. |
-| `demo.py` | Synthetic fixtures for `--demo`. |
+| `demo.py` | Synthetic fixtures for `--demo`. Two towns out of one set of fixtures: the healthy one, and — with `--parked` — the same town with the scheduler paused, the daemon stopped and nothing up (gc-5x4). Only what a parked town actually changes changes; the beads, plans and mail are the same, so what moves on the page is the console's reading of a stopped town rather than a different town. |
 | `models.py` | The `models` read: which model each agent runs, from its Claude Code transcript. |
 | `panes.py` | Two reads off the same tmux screens. `panes`: what each agent is *doing*, one summary line per session — `gt`'s `state` field means "has a bead on its hook", not "is working", so this is the console's only source of activity. `watch`: one agent's *whole* screen, for the live terminal view, and only while somebody has that view open. |
 | `beads.py` | The one way to run `bd` — reads (`run_bd`, `show`, `comments`, `history`) and writes (`write`) alike. Owns repo discovery and the invocation, because a `bd` call against the wrong directory answers "nothing" instead of failing — see the section above. |
@@ -643,11 +700,11 @@ Other things not to erode:
 | `answers.py` | The seventh write, and `review.py`'s twin: one `bd comment` carrying the operator's answers — the question, the options that were offered, the one taken, and whatever he wrote instead. Owns that record's FORMAT (parsed back in `history.py`) and every bound on it. It knows nothing about how a question is written down; it is handed the question as a string the front end already read. It mails nothing. |
 | `close.py` | The eighth write, and the one this document used to say would never exist (gc-43d). Owns four things: the FORMAT a closure is filed in (the kind on the first line of `close_reason`, read back here and in `app.js`'s `planStanding()` — the one format in this project parsed in two languages, and named at both ends); the reading pass that answers "you mean this was superseded by ba-40" without an agent and says which word it went on; the four checks around the write; and the decision record that puts a closure in the decisions view beside every other decision. Read its header before changing what a kind means — the DEFAULT is the half that matters, and it errs toward showing. |
 | `review.py` | The sixth write, and the smallest: one `bd comment` carrying a human's review of a plan, each note quoting the passage it is about. Owns the record's FORMAT — written here, parsed back in `history.py`, which is why that is an import and not a second copy of a marker — and every bound on what a note may say. It mails nothing: the send beside it is `POST /api/mail`, unchanged and posted second. |
-| `respond.py` | The ninth write, and the one that closes the planning loop (gc-v9x): who answers the review that was just recorded. Owns three things and nothing else — the ROLE RULE (assignee if it is running, else the rig's witness, else the mayor, else a refusal that says so out loud), the WORK ORDER that rule's answer is sent (`SCOPE`, written once and carried in both the record and the mail), and the record's FORMAT, recognised back in `history.py`. It sends nothing: the wake is `POST /api/mail`, unchanged and posted second, exactly as `review.py`'s is. It never slings, and that is the whole safety argument rather than an omission — read its header before you reach for `dispatch.py` here. |
+| `respond.py` | The ninth write, and the one that closes the planning loop (gc-v9x): who answers the review that was just recorded. Owns three things and nothing else — the ROLE RULE (assignee if it is running, else the rig's witness, else the mayor, else a refusal that says so out loud), the WORK ORDER that rule's answer is sent (`SCOPE`, written once and carried in both the record and the mail), and the record's FORMAT, recognised back in `history.py`. The wake is still `POST /api/mail`, unchanged and posted second, exactly as `review.py`'s is — and since 2026-08-12 it also STARTS the revision, because mail wakes an agent and does not give it work (hq-56kp). The safety argument is no longer "it slings nothing"; it is that the startable set is two review-only things and is asserted in `test_planning_only.py`. Since gc-5x4 it also reads `queued.stops_of()`: a town that cannot dispatch gets no rig sling and is told so, rather than being told a revision started. Read its header before you reach for `dispatch.py` here. |
 | `dispatch.py` | The fifth write, and the only one that *starts* something: approve a plan, record the approval, `gt sling`. Loopback only. Owns all four guards and its own `gt` invocation, because `gt sling` answers in prose rather than JSON and a write wants its failure text. Read its header before changing a line of it — every paragraph in there is a decision somebody already argued through. |
 | `latest.py` | The `latest` read and the `run-latest` write: what each rig declares "the latest, running" means, and the detached runner that does it. Loopback only. The one write that does not block on its own work — the job is a second process, in its own session, with its state on disk, which is what lets the console's own rig restart the console and still have the finished run to show afterwards. Owns the fast-forward safety for every rig, because that is the part nobody should be writing twice. |
 | `flight.py` | The `flight` read: every bead that is neither open nor closed, and who holds it. `gt ready` drops a bead the moment it is picked up and no `gt` read carries an agent's work, so this is the only answer to "what is being worked on". One `bd list` per beads repo in town. |
-| `queued.py` | The `queue` read: what the scheduler is holding, what each item is blocked behind, and — in words — why nothing is dispatching. With deferred dispatch on, a stalled queue and a finished town draw the same blank page; this is the only thing that tells them apart, so it returns a *verdict* and the arithmetic behind it, not just a list. One `gt scheduler status --json`. Not `queue.py` (stdlib, and this directory is `sys.path[0]`) and not `dispatch.py` (the write above): this is the read that can only ever *say* why nothing is dispatching. |
+| `queued.py` | The `queue` read: what the scheduler is holding, what each item is blocked behind, and — in words — why nothing is dispatching. With deferred dispatch on, a stalled queue and a finished town draw the same blank page; this is the only thing that tells them apart, so it returns a *verdict* and the arithmetic behind it, not just a list. One `gt scheduler status --json`. Not `queue.py` (stdlib, and this directory is `sys.path[0]`) and not `dispatch.py` (the write above): this is the read that can only ever *say* why nothing is dispatching. It also owns the one definition of **whether the town can dispatch at all** — `stops()`, a LIST because a town can be stopped twice over and this file used to pick a winner (gc-5x4). Three readers, no second opinion: the panel draws a badge per stop, the Overview's Scheduled card styles itself off the list, and the two writes that start work refuse or report off it through `stops_of()`. |
 | `backlog.py` | The `backlog` read: each rig's whole backlog with its structure intact — the epic hierarchy, the `blocks` edges, and why every closed bead closed. The Work tab's reads are all about this minute; this is the one a ceremony reads. Slowest cadence, biggest payload, trimmed hardest. Also owns the prose table behind `GET /api/bead` — the four long fields, kept beside the panel rather than in it — and `apply_write()`, which folds a bead the console just wrote into that cache so a save is visible before the next read lands. |
 | `history.py` | The `history` read: how the plan somebody is reading got to be what it says, and what was decided on the way. Two sources, kept apart on purpose — versions from `bd history` (Dolt's own record, and 99% redundant: 1030 entries and 5.5MB for a bead with two real versions, so the dedupe *is* the read), decisions from `bd comments`, because that is where a decision already lives and a comment survives the rewrite of the body that the version list beside it is recording. The second read in the console built on a LEASE, and for the same reason as the first: far too expensive for every plan in town on a cadence, and free when nobody is reading one. Owns the prose differ too — `difflib` on lines, with reworded lines drawn once with the changed words marked rather than twice in red and green. And it owns the payload budget, which is the second half of "no unbounded query": forty versions of five prose fields would be a megabyte on every eight-second poll, so each half of the read spends a character budget newest-first and says what it could not carry, rather than dropping a row and reporting a shorter history than the store holds. |
 | `mq.py` | The `mq` read: which beads are sitting in each rig's merge queue right now. The smallest read in the table and the only one that draws no panel of its own — it decorates the Plans tab's journey strip the way `models.py` decorates the agent lists. It exists because `gt done` CLOSES a bead when the work is SUBMITTED, not when it merges (measured on gc-8v0: closed_at 00:03, the refinery still holding it at 00:26), so nothing written on a closed bead can tell "in review" from "merged" and only the queue can. Keeps an empty queue and an unreadable one strictly apart, because "no merge request for this bead" is what promotes a closed bead to *merged* and a rig whose refinery is down must never do that. One `gt mq list <rig> --json` per rig. |
@@ -985,9 +1042,28 @@ is only the wording.
 
 ## Testing reality
 
-There is no test suite. **`python3 server.py --demo` is how you verify a change** without a
+There is no test suite in the sense of a runner over the whole project — there are three
+unittest files, and each one exists because a specific SAFETY property stopped being
+obvious from reading the code: `test_panel_freshness.py`, `test_planning_only.py` (what a
+review may start), and `test_parked_town.py` (what a stopped town may be told to do).
+`python3 -m unittest test_panel_freshness test_planning_only test_parked_town` runs the lot
+in under a second and needs no town. Add to them the same way — when a property is worth an
+argument in a header, it is worth a failing test under whoever ignores the header.
+
+**`python3 server.py --demo` is how you verify a change** without a
 live town — it seeds `_cache` from `demo.fixtures()`, never starts the scheduler, and never
-runs `gt`. `POST /api/mail` returns 400 in demo rather than sending, which doubles as the
+runs `gt`.
+
+**`--demo --parked` is the same town with the operator's hand off it** — scheduler paused,
+daemon stopped, no tmux, nobody up — and it exists because five P0 defects shipped for want
+of anybody ever looking at one (gc-5x4). A console that can only be checked against a
+healthy town will keep saying a stopped town is fine, and every one of those five erred in
+the same direction. **Check both.** The parked town is where a service chip must read
+`stopped` in words, where the Scheduled card must alert, where both stops must be named at
+once, where a count must not imply anybody is alive, and where the approval button must be
+a sentence instead. Nothing else about the fixtures moves, which is what makes the
+difference legible: `polecat_count` still says 4 in the parked town, and none of the four
+is running. `POST /api/mail` returns 400 in demo rather than sending, which doubles as the
 demo's one worked example of a write failing loudly.
 
 **The bead writes work in demo, against the fixtures.** They run the same validation, produce

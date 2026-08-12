@@ -89,13 +89,26 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .brand-text strong { font-size: 14px; letter-spacing: -.02em; }
 .brand-text span { font-size: 11.5px; font-family: var(--mono); overflow-wrap: anywhere; }
 
-.services { display: flex; gap: 6px; flex: 1; min-width: 0; overflow: hidden; }
+/* Wraps rather than clips (gc-5x4). Each chip now carries its condition in words, which
+   is longer than the bare name it used to draw, and `overflow: hidden` on a flex row is
+   a clip with no recovery path — the third service would simply have stopped existing on
+   a narrow window. On a phone this row is already its own full-width scroller; see the
+   760px block. */
+.services { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; }
 .svc {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 3px 9px; border: 1px solid var(--border); border-radius: 99px;
   background: var(--surface); font-size: 11.5px; white-space: nowrap;
 }
 .svc .dot { width: 6px; height: 6px; }
+/* The word is what carries the state, so it is the emphasised half of the chip and the
+   service's own name is the quiet one — "daemon STOPPED" reads as a condition, "DAEMON
+   stopped" reads as a label. Colour on top of that and never instead of it: greyscale
+   the page and the sentence is unchanged. */
+.svc-name { color: var(--muted); }
+.svc-state { font-weight: 600; }
+.svc.is-down { border-color: color-mix(in srgb, var(--red) 45%, var(--border)); }
+.svc.is-down .svc-state { color: var(--red); }
 
 .topbar-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .card-head > h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -623,6 +636,9 @@ button.row { width: 100%; }
 }
 .stat b { font-variant-numeric: tabular-nums; font-weight: 650; }
 .stat span { color: var(--muted); font-size: 11px; }
+/* "0 of 9 polecats up" — the count is already the whole telling, in words, so this is
+   reinforcement and carries nothing on its own (gc-5x4). */
+.stat.is-none b { color: var(--red); }
 
 /* ---------- priority bars ---------- */
 .bar { display: grid; grid-template-columns: 26px 1fr 34px; align-items: center; gap: 9px; padding: 5px 8px; }
@@ -888,6 +904,16 @@ button.row { width: 100%; }
    compose box's `.field` shapes rather than growing a second set — one form vocabulary
    on the page, so a control behaves the same wherever it is met. */
 .pane-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+/* Where the approval button would be when the town cannot dispatch (gc-5x4). It takes
+   the whole row rather than sitting in the button line: it is a sentence with two
+   commands in it, and squeezed into a button's width it would wrap to four lines beside
+   four controls. Same shape and same reason as `.lat-why` on the Run-the-latest rows. */
+.act-why {
+  flex: 1 0 100%; font-size: 12.5px; line-height: 1.55; color: var(--muted);
+  padding: 7px 10px; border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--red) 7%, var(--surface-2));
+  border: 1px solid color-mix(in srgb, var(--red) 28%, var(--border-soft));
+}
 /* Small, but not smaller than a thumb: these are the controls that start a write, and
    the phone block below grows them again. */
 .btn.small { padding: 5px 10px; font-size: 12.5px; }
@@ -1582,6 +1608,10 @@ h6.pl-h { font-size: 13px; font-weight: 650; letter-spacing: 0; color: var(--mut
 }
 @media (max-width: 760px) {
   .topbar { gap: 10px; padding: 9px 12px; flex-wrap: wrap; }
+  /* Their own row under the brand. They wrap onto a second line here rather than scroll
+     sideways — a chip that says "daemon stopped" is wider than one that said "daemon",
+     and three of them do not fit a phone on one line. The overflow stays as a floor for
+     a chip wider than the whole screen. */
   .services { order: 3; width: 100%; flex: 1 0 100%; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
   .services::-webkit-scrollbar { display: none; }
   .btn-label { display: none; }

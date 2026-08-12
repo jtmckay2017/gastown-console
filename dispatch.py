@@ -64,6 +64,30 @@ FOUR GUARDS. All four are required and none of them is decoration (gc-dzd).
    carries an approval, or that is already on somebody's hook, needs an explicit second
    press that says so out loud.
 
+A FIFTH CHECK, AND IT IS ABOUT THE TOWN RATHER THAN THE PLAN (gc-5x4). The four above
+ask whether this approval is sound. This one asks whether the dispatch it authorises can
+happen at all — and until this bead it was never asked, so with the scheduler paused this
+endpoint recorded an approval, ran `gt sling`, watched it queue a bead nothing was
+draining, and reported success. The operator had approved a plan and put an agent on
+nothing.
+
+It is a REFUSAL and not a confirmation, which is the shape gc-7xg already chose for the
+other write that starts something: a declared-but-unrunnable rig says so instead of
+offering a press. A button whose only outcome is a bead sitting in a stalled queue is
+worse than a sentence saying which stop is in the way and the one command that clears it.
+
+WHAT IT REFUSES ON IS NOT DECIDED HERE. `queued.stops()` owns "can this town dispatch",
+because that is the read whose whole job is saying why nothing is dispatching, and two
+modules answering it is two modules to disagree — the front end would then draw a button
+the server refuses, or hide one it would have accepted. This reads the list off the
+`queue` panel the console DREW, so the refusal and the page agree by construction.
+
+IGNORANCE IS NOT A REFUSAL. A queue panel that has not landed, or that errored, cannot
+say the town is stopped and must not be read as saying it is fine either — so that case
+joins guard 4's reasons and takes a deliberate second press with the words on screen.
+Refusing outright there would let one failed read wall off the only dispatch path in the
+console; waving it through silently is the defect this check exists for.
+
 PERMANENTLY OUT OF SCOPE, and not by omission: auto-approve, batch approve, approve on a
 timer, or any dispatch triggered by a condition rather than by a human pressing a button
 for one bead. This town spent 2026-08-07 cataloguing threshold-triggered destructive
@@ -88,6 +112,7 @@ import time
 import backlog
 import beads
 import edit
+import queued
 
 # The line every approval comment starts with. It is also how a repeat is detected, so it
 # has to stay stable: change it and every bead approved before the change reads as never
@@ -127,7 +152,32 @@ PATH = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")
 _GATE = threading.Lock()
 
 
-def apply(body, repos, panel, status, town, demo, client):
+def blocked(queue):
+    """(refusal, unknown) off the `queue` panel the console last drew — the fifth check.
+
+    `refusal` is the sentence to answer with when the town demonstrably cannot dispatch;
+    `unknown` is the sentence to make somebody press through when the console cannot
+    tell. Exactly one of the two is ever set, and both being empty means go.
+
+    The judgement itself is `queued.stops_of()`'s and is not repeated here. What IS here
+    is what to do with it, and the two answers are deliberately different shapes: a known
+    stop is a wall, an unread panel is a question."""
+    stops = queued.stops_of(queue)
+    if stops is None:
+        return "", ("the console has not read the scheduler, so it cannot tell whether "
+                    "a dispatch would actually run or would sit in a queue nothing is "
+                    "draining")
+    if not stops:
+        return "", ""
+    what = ", and ".join(str(s.get("what") or "something is stopped") for s in stops)
+    fix = ", then ".join(f"`{s.get('fix')}`" for s in stops if s.get("fix"))
+    return (f"nothing dispatches in this town right now: {what}. Approving this would "
+            f"record an approval and queue a bead that nothing would come for, which "
+            f"is worse than not approving it. Clear {'them' if len(stops) > 1 else 'it'}"
+            f" with {fix}, then press this again"), ""
+
+
+def apply(body, repos, panel, status, queue, town, demo, client):
     """One approval and the dispatch it authorises, as (payload, http status) — the shape
     every WRITE_ACTIONS entry returns. On success the payload is edit.py's, so the board
     patches itself with the bead's new state exactly the way a save does."""
@@ -161,18 +211,27 @@ def apply(body, repos, panel, status, town, demo, client):
         return _no(f"the request did not say what the console had for {', '.join(blind)}"
                    " — refusing to dispatch against a plan it cannot pin", 400)
 
+    # The fifth check, and it is answered before the gate, before the re-read and before
+    # any `bd` call: a town that cannot dispatch is a fact about the town, and nothing
+    # about this bead can change it. Refusing here also means no approval is recorded —
+    # which is the point, since the approval is the part that would have outlived the
+    # dispatch that never happened.
+    stopped, unknown = blocked(queue)
+    if stopped:
+        return _no(stopped, 409)
+
     # Guard 4, the half that has to hold across requests. Taken before the re-read so
     # that two clicks cannot both pass the freshness check and then both sling.
     if not _GATE.acquire(blocking=False):
         return _no("another dispatch is already in flight — wait for it to answer. "
                    "Every sling spawns a fresh polecat, so two are two agents", 409)
     try:
-        return _dispatch(body, rig, ident, repo, target, base, town, client)
+        return _dispatch(body, rig, ident, repo, target, base, unknown, town, client)
     finally:
         _GATE.release()
 
 
-def _dispatch(body, rig, ident, repo, target, base, town, client):
+def _dispatch(body, rig, ident, repo, target, base, unknown, town, client):
     """The part that runs under the gate: pin, refuse or record, then sling."""
     row, err = beads.show(repo, ident)
     if err:
@@ -220,6 +279,12 @@ def _dispatch(body, rig, ident, repo, target, base, town, client):
     # between the two presses — which is exactly the shape of thing a confirmation is
     # supposed to stop.
     reasons = []
+    # The fifth check's other half: the console could not find out whether this town can
+    # dispatch. Not a refusal — one failed read may not close the only dispatch path
+    # here — and not silence either, which is what it was before gc-5x4.
+    if unknown:
+        reasons.append(("unknown-town", f"{unknown} — so this may start an agent or it "
+                                        "may queue a bead that nothing comes for"))
     # The whole feature is "a human read the actual plan text before agents ran". A bead
     # with neither a plan nor acceptance criteria has no plan text to have read, so the
     # gate would be ceremony over nothing — say that, and make it a deliberate press.

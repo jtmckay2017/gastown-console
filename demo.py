@@ -1200,7 +1200,7 @@ def _questions(backlog_block, hist):
     return {"beads": out, "waiting": False, "asked": len(out), "skipped": 0}
 
 
-def _queue(status, backlog):
+def _queue(status, backlog, parked=False):
     """The `queue` panel, built by running queued.py over a canned `gt scheduler
     status --json` — the same way _backlog_rig() draws its pictures with the real
     graph.build() rather than pasting in an SVG. The verdict, its wording and the
@@ -1215,9 +1215,14 @@ def _queue(status, backlog):
 
     The blocked ids are the chain the backlog fixture already carries, so the queue and
     the Backlog tab's Blocked section name the same edges. wp-141 waits on wp-142 (in
-    progress), wp-140 waits behind it, ba-31 waits on ba-40."""
+    progress), wp-140 waits behind it, ba-31 waits on ba-40.
+
+    `parked` is the other town this fixture can be — see fixtures(). The only thing it
+    changes here is the flag gt itself would carry; every sentence, badge and refusal
+    that follows from it is the live code's, which is the whole reason this fixture runs
+    queued.state() instead of pasting in a payload."""
     raw = {
-        "paused": False,
+        "paused": parked,
         "queued_total": 5,
         "queued_ready": 2,
         "active_polecats": 2,
@@ -1247,7 +1252,21 @@ def _tracked(id_, title, status, assignee=""):
             "dependency_type": "tracks", "issue_type": "task"}
 
 
-def fixtures():
+def fixtures(parked=False):
+    """The whole demo town. `parked` is the SAME town with the operator's hand off it —
+    the scheduler paused and the daemon stopped, which is what `gt scheduler pause` and
+    `gt daemon stop` leave behind.
+
+    IT EXISTS BECAUSE THE PARKED CASE WAS NEVER VIEWED (gc-5x4). Five separate defects
+    shipped, every one of them overstating what was alive, and all five were visible on
+    one screen the moment somebody looked at a town that had stopped. A demo that can
+    only draw a healthy town can only ever be checked against a healthy town, so this is
+    the acceptance test for that bead as much as it is a fixture: `--demo --parked` and
+    the page has to say, in words and without colour, that nothing is running.
+
+    Nothing else about the town moves. The rigs, the beads, the plans and the mail are
+    the same fixtures — the point is that a change of two booleans changes what the page
+    SAYS, and a fixture that also rewrote the town would make that impossible to see."""
     # mobile_app is parked: a healthy state that used to be indistinguishable from a
     # crash, so the demo has to contain one. Its agents are stopped and stay stopped.
     rigs_meta = [
@@ -1297,7 +1316,10 @@ def fixtures():
         "name": "gt", "location": "~/gt",
         "overseer": {"name": "Demo Overseer", "email": "demo@example.com",
                      "username": "demo", "source": "git-config", "unread_mail": 2},
-        "daemon": {"running": True, "pid": 4242},
+        # A stopped daemon carries no pid — which is exactly the change gc-5x4 is about:
+        # the whole textual difference between running and stopped used to be a pid
+        # disappearing, and a removal is the one change a reader never notices.
+        "daemon": {"running": False} if parked else {"running": True, "pid": 4242},
         "dolt": {"running": True, "pid": 4243, "port": 3307, "data_dir": "~/gt/.dolt-data"},
         "tmux": {"socket": "gt-demo", "running": True, "pid": 4244, "session_count": 11},
         # The mayor and the deacon are the demo's whole argument: gt reports both as
@@ -1312,9 +1334,25 @@ def fixtures():
                     "refinery_count": 3, "active_hooks": 6},
     }
 
+    if parked:
+        # Nobody is up, and the SUMMARY DOES NOT MOVE — which is the point of doing it
+        # here rather than by editing the counts. `polecat_count` still says 4 because
+        # four polecats still exist as identities, with their sandboxes and their beads;
+        # what has gone is the sessions. A card that reads "4 polecats" off that number
+        # is reporting the registry as if it were the town (gc-5x4, defect 4), and this
+        # fixture is where that is visible: the same 4, none of them running.
+        for block in [status, *rig_blocks]:
+            for agent in block.get("agents") or []:
+                agent["running"] = False
+        status["tmux"] = {"socket": "gt-demo", "running": False, "session_count": 0}
+
+    # `gt rig list --json`'s own words, and the two agent fields in it are about
+    # SESSIONS rather than about the rig — which is why a parked town reports them the
+    # way a parked rig already does. Left saying "running" they would have contradicted
+    # the agents drawn from `gt status` three rows further down the same card.
     rigs = [{"name": n, "beads_prefix": p, "status": st,
-             "witness": "running" if st == "operational" else "stopped",
-             "refinery": "running" if st == "operational" else "stopped",
+             "witness": "running" if st == "operational" and not parked else "stopped",
+             "refinery": "running" if st == "operational" and not parked else "stopped",
              "polecats": c, "crew": 1 if c else 0}
             for n, p, c, st in rigs_meta]
 
@@ -1690,8 +1728,13 @@ def fixtures():
         "ready": ready,
         "dogs": dogs,
         "models": models,
-        "panes": panes,
-        "watch": watch,
+        # A parked town has no screens to read: tmux is stopped, so there is no pane
+        # for anybody and no terminal to watch. Emptied rather than frozen, because an
+        # empty pane read is what the console would actually get — and `agentCtx()`'s
+        # `live:false` path, which exists so that a missing pane read never becomes a
+        # claim that the whole town has stopped, is only reachable with it.
+        "panes": {} if parked else panes,
+        "watch": {} if parked else watch,
         "backlog": backlog,
         # How each plan got to be what it says, and what was decided on the way. Keyed
         # "<rig>/<id>" exactly as history.key() spells it. See _history() for what this
@@ -1724,7 +1767,7 @@ def fixtures():
                            "error": "no refinery is running for mobile_app"},
         }},
         # Built last of the panels because it reads two of the others — see _queue().
-        "queue": _queue(status, backlog),
+        "queue": _queue(status, backlog, parked),
         # Every list below arrives deliberately out of order — the console sorts each one
         # newest-first itself (gc-feh), and a pre-sorted fixture would hide a regression.
         # `gt mail inbox --json`, real shape — verified against a live town, and richer

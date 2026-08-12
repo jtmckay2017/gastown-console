@@ -10,6 +10,10 @@ It now starts work, so the guarantee has to be enforced instead of implied.
 import unittest
 import respond
 
+# A `queue` panel from a town that can dispatch — the state every test below is about
+# something OTHER than. The parked town's own answers are in test_parked_town.py.
+CAN_DISPATCH = {"stops": []}
+
 
 class OnlyPlanningWorkCanStart(unittest.TestCase):
     def test_the_startable_set_is_exactly_two_things(self):
@@ -22,12 +26,14 @@ class OnlyPlanningWorkCanStart(unittest.TestCase):
         """A town bead cannot be slung: gt sling --on fails with 'cannot resolve rig'
         because town beads have no rig and therefore no polecat."""
         for rig in ("town", "hq", ""):
-            got, err = respond._start_planning_work(rig, "hq-56kp", "coordinator", demo=True)
+            got, err = respond._start_planning_work(rig, "hq-56kp", "coordinator", CAN_DISPATCH,
+                                                    demo=True)
             self.assertIsNone(err)
             self.assertIn("demo", got)
 
     def test_demo_starts_nothing(self):
-        got, err = respond._start_planning_work("gastown", "gtf-1", "witness", demo=True)
+        got, err = respond._start_planning_work("gastown", "gtf-1", "witness", CAN_DISPATCH,
+                                              demo=True)
         self.assertIsNone(err)
         self.assertIn("demo", got)
 
@@ -35,7 +41,7 @@ class OnlyPlanningWorkCanStart(unittest.TestCase):
         """The notes are already on the bead. Losing the START must not lose the
         REVIEW — that would be the failure this whole path exists to prevent."""
         got, err = respond._start_planning_work(
-            "no-such-rig-xyz", "no-such-bead-xyz", "witness", demo=False)
+            "no-such-rig-xyz", "no-such-bead-xyz", "witness", CAN_DISPATCH, demo=False)
         self.assertIsNone(got)
         self.assertIsNotNone(err, "a failed start must report, not raise")
 

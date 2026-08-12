@@ -134,6 +134,7 @@ import time
 
 import beads
 import edit
+import queued
 
 # The line every response record starts with, and the whole of how one is recognised on
 # the way back in (history.py imports it). Stable for review.py's reason: change it and
@@ -406,7 +407,7 @@ def addresses(status):
 
 # ---------------------------------------------------------------- the write
 
-def apply(body, repos, panel, status, demo, client):
+def apply(body, repos, panel, status, queue, demo, client):
     """One response dispatched for one review pass, as (payload, http status) — the shape
     every WRITE_ACTIONS entry returns.
 
@@ -489,7 +490,7 @@ def apply(body, repos, panel, status, demo, client):
     # IMPLEMENTATION. That guarantee is now STRUCTURAL rather than abstinent: the only
     # things startable from here are review_only, which gt done honours (done.go:1089)
     # and the scheduler pipeline carries. Nothing here can start implementation work.
-    started, start_err = _start_planning_work(rig, ident, role, demo)
+    started, start_err = _start_planning_work(rig, ident, role, queue, demo)
 
     return ({"ok": True, "rig": rig, "id": ident, "at": at, "target": target, "role": role,
              "why": why, "brief": order, "started": started, "startError": start_err,
@@ -559,7 +560,7 @@ DOG_PLUGIN = "plan-review-response"
 RIG_FORMULA = "mol-plan-revise"
 
 
-def _start_planning_work(rig, ident, role, demo):
+def _start_planning_work(rig, ident, role, queue, demo):
     """Start the revision. Returns (what_started, error_or_None).
 
     Two paths, because the town and a rig are not the same shape:
@@ -570,11 +571,39 @@ def _start_planning_work(rig, ident, role, demo):
     A town bead CANNOT be slung — `gt sling --on hq-...` fails with "cannot resolve
     rig", because town beads have no rig and therefore no polecat. That is why every
     earlier attempt dead-ended, and it is why the dog path exists rather than being a
-    fallback."""
+    fallback.
+
+    AND THE RIG PATH DOES NOT START ANYTHING IN A TOWN THAT CANNOT DISPATCH (gc-5x4).
+    `gt sling --on <bead> <rig>` under deferred dispatch is scheduleBead(), which writes
+    a queue entry and reports success whether or not anything is draining that queue —
+    so with the scheduler paused this would have answered "the revision started" about a
+    bead nothing was coming for. That is defect 5 on a path that did not exist when the
+    bead was written, and the same list decides it: `queued.stops()`, off the panel the
+    console drew, exactly as dispatch.py's refusal does.
+
+    IT IS REPORTED AND NOT REFUSED, which is this module's contract rather than a
+    weaker version of dispatch.py's. Everything above this call is already recorded and
+    the review is safe; refusing here would throw away the operator's notes to protect
+    them from a queue. So the response stands, and the ONE thing that would have been a
+    lie — "work started" — is replaced by what is true and by the command that fixes it.
+
+    THE DOG PATH IS UNAFFECTED and is deliberately still taken. gt's own comment at
+    sling.go:487 says dogs "are a self-managed pool owned by the Deacon, not rig polecat
+    slots, and therefore don't participate in the capacity scheduler" — so a paused
+    scheduler does not hold a dog, and refusing to start one would be inventing a stop."""
     if demo:
         return "demo: nothing started", None
+    dog = role == "dog" or rig in ("town", "hq", "")
+    stops = [] if dog else (queued.stops_of(queue) or [])
+    if stops:
+        what = ", and ".join(s["what"] for s in stops)
+        fix = ", then ".join(f"`{s['fix']}`" for s in stops)
+        return None, (f"the revision was not started: {what}, so slinging it would only "
+                      f"queue a bead that nothing comes for. Your review is recorded on "
+                      f"{ident} and the responder has been named on it — clear it with "
+                      f"{fix} and start the revision, or a human can pick it up now")
     try:
-        if role == "dog" or rig in ("town", "hq", ""):
+        if dog:
             cmd = ["gt", "dog", "dispatch", "--plugin", DOG_PLUGIN]
         else:
             cmd = ["gt", "sling", RIG_FORMULA, "--on", ident, rig]

@@ -22,6 +22,15 @@ Two live failures from the day this was filed (gc-cdt), both of which read as "f
 So the panel's job is not to list beads. It is to state a verdict, and to show the
 arithmetic behind it.
 
+A VERDICT IS ONE SENTENCE AND A TOWN CAN BE STOPPED TWICE. That is gc-5x4's third
+defect and the reason `stops` sits beside the verdict in the payload: on the day it was
+filed the scheduler was paused and the daemon was stopped, this file picked a winner,
+and the winner was the milder and more reversible of the two. The verdict still leads —
+an operator reads one sentence — but every stop is carried, and everything that acts on
+"can this town dispatch" reads that list rather than deciding it again. `dispatch.py` is
+the other reader: the write that would otherwise approve a plan, sling it into a queue
+nothing is draining, and report success.
+
 WHERE THE NUMBERS COME FROM. One call: `gt scheduler status --json`, which carries the
 scheduled beads, the capacity breakdown and the paused flag together. `gt scheduler
 list --json` returns the same bead array with none of the rest, so it is not called.
@@ -77,6 +86,14 @@ KEEP = ("id", "title", "status")
 MAX_ITEMS = 100
 # A bead with no priority sorts after every bead that has one, rather than as a P0.
 NO_PRIO = 99
+# The two ways a town is stopped, worst last — see stops(). The order is the one thing
+# about this tuple that is load-bearing: _verdict() takes the LAST matching key as the
+# state it styles by, because a town that is paused AND has no daemon was reporting the
+# paused half, and the paused half is the reversible one (gc-5x4, defect 3).
+STOPS = (
+    ("paused", "dispatch is paused town-wide", "gt scheduler resume"),
+    ("no-daemon", "the daemon is not running", "gt daemon start"),
+)
 
 
 def _int(v, dflt=0):
@@ -229,24 +246,89 @@ def _notes(cap, free):
     return notes
 
 
-def _verdict(paused, cap, queued, ready, daemon_up):
+def stops(paused, daemon_up, cap_max):
+    """Every INDEPENDENT reason a scheduled bead will not be dispatched, as a list —
+    [{key, what, fix}] — worst last, and empty when the town can dispatch.
+
+    A LIST AND NOT A STATE, which is the whole of gc-5x4's third defect. On the day that
+    bead was filed the town was stopped twice over — the scheduler paused AND the daemon
+    stopped — and this module collapsed the pair into one winner. "paused" won, so the
+    console reported the milder of the two, and the milder one is the reversible one.
+    Resume the scheduler with the daemon still down and it would have flipped to
+    no-daemon and been right; while both were true it was wrong in the optimistic
+    direction, which is the direction that gets trusted.
+
+    ONLY UNDER DEFERRED DISPATCH, and that is not a nicety — it is the difference
+    between a gate that is right and one that refuses a press which would have worked.
+    Read out of the fork's own source rather than assumed (gc-5x4):
+
+      sling_schedule.go  shouldDeferDispatch() — max_polecats > 0 is deferred, <= 0 is
+                         direct. Under direct, `gt sling` spawns the polecat itself and
+                         never touches the scheduler, so neither of these stops it.
+      sling_schedule.go  scheduleBead() — under deferred it writes a sling context and
+                         returns 0. There is no pause check and no daemon check in it.
+      capacity_dispatch.go:187  the dispatch loop returns immediately when paused.
+      daemon.go:3162     that loop is driven by the daemon's heartbeat.
+
+    So under deferred dispatch, either of these means the bead is queued and nothing
+    will ever come for it. That is what makes this list the read the DISPATCH WRITE
+    consults as well as the panel — see dispatch.py, which refuses off the same list
+    rather than deciding the same thing a second time."""
+    if cap_max <= 0:
+        return []
+    live = {"paused": bool(paused), "no-daemon": not daemon_up}
+    return [{"key": key, "what": what, "fix": fix}
+            for key, what, fix in STOPS if live[key]]
+
+
+def stops_of(panel):
+    """The stops the `queue` panel last carried — `None` when it cannot say, `[]` when
+    the town can dispatch, a list of them when it cannot.
+
+    The one door the WRITE paths come to, so that "can this town dispatch" is answered
+    off the panel the console DREW rather than decided a second time (dispatch.py,
+    respond.py). Three answers and not two: a panel that has not landed, or one from
+    before this field existed, is IGNORANCE — and each caller says what it does with
+    that, because "I could not find out" is a different thing to a write that starts an
+    agent than to one that only reports what it started."""
+    if not isinstance(panel, dict):
+        return None
+    stops = panel.get("stops")
+    return stops if isinstance(stops, list) else None
+
+
+def _stopped(stopped, queued):
+    """(state, headline, reason) for a town that cannot dispatch at all. Both stops are
+    named whenever both are true, and the state is the LAST of them — so a paused town
+    with no daemon is drawn as the stalled thing it is rather than as the held one."""
+    key, many = stopped[-1]["key"], len(stopped) > 1
+    what = ", and ".join(s["what"] for s in stopped)
+    fix = ", then ".join(f"`{s['fix']}`" for s in stopped)
+    waiting = (f"{queued} scheduled bead{'' if queued == 1 else 's'} will wait there "
+               f"until {'they are' if many else 'it is'} cleared."
+               if queued else "Nothing is scheduled in any case.")
+    lead = (f"Two separate stops, and both have to be cleared: {what}." if many
+            else what[0].upper() + what[1:] + ".")
+    return (key, "Paused" if key == "paused" else "Not dispatching",
+            f"{lead} {waiting} Clear {'them' if many else 'it'} with {fix}.")
+
+
+def _verdict(stopped, cap, queued, ready):
     """(state, headline, reason) — the plain-language answer to "why is nothing
     dispatching", and the one thing on this panel an operator actually reads.
 
-    The cases are ordered by what overrides what: a paused scheduler does not dispatch
-    however much capacity it has, an empty queue has nothing to dispatch however free
-    the town is, and a blocked queue has nothing *eligible* however many slots are open.
-    Only past all three is capacity the answer.
+    The cases are ordered by what overrides what: a town that is stopped does not
+    dispatch however much capacity it has, an empty queue has nothing to dispatch
+    however free the town is, and a blocked queue has nothing *eligible* however many
+    slots are open. Only past all three is capacity the answer.
 
     `state` is a key for the front end to style and to say out loud; `headline` is the
-    two words that go in the badge; `reason` is the sentence."""
+    two words that go in the badge; `reason` is the sentence. The stops that decide the
+    first case travel beside it as well, because a headline can only carry one of them
+    and there may be two."""
     free, cap_max = _int(cap.get("free")), _int(cap.get("max"))
-    if paused:
-        return ("paused", "Paused", (
-            f"Dispatch is paused town-wide. {queued} scheduled bead"
-            f"{'' if queued == 1 else 's'} will wait there until it is resumed."
-            if queued else
-            "Dispatch is paused town-wide. Nothing is scheduled in any case."))
+    if stopped:
+        return _stopped(stopped, queued)
     # A negative cap is how gt spells "deferred dispatch is off" — work is slung
     # straight to an agent and never queued. An empty queue then means the feature is
     # not in use, which is a different thing from an idle one and must not read as a
@@ -269,15 +351,10 @@ def _verdict(paused, cap, queued, ready, daemon_up):
         return ("no-capacity", "Not dispatching", (
             f"No capacity: {free} free of {cap_max} — {ready} ready bead"
             f"{'' if ready == 1 else 's'} waiting."))
-    # Capacity and eligible work, and still nothing moving: dispatch is driven by the
-    # daemon's heartbeat, so a stopped daemon is the whole answer. `gt status` carries
-    # it and the topbar already draws it — but not next to this queue, which is where
-    # the question is being asked.
-    if not daemon_up:
-        return ("no-daemon", "Not dispatching", (
-            f"{ready} ready bead{'' if ready == 1 else 's'} and {free} free slot"
-            f"{'' if free == 1 else 's'}, but the daemon is not running — nothing "
-            "drives dispatch until it starts."))
+    # A stopped daemon used to be answered here, and only here — which meant it was
+    # reported only when there was ready work AND a free slot to report it against. It
+    # is a fact about the town rather than about the queue, so it is a stop now (see
+    # stops()) and is said whatever the queue holds.
     goes = "one of them" if min(ready, free) == 1 else f"{min(ready, free)} of them"
     return ("dispatching", "Dispatching", (
         f"{ready} ready bead{'' if ready == 1 else 's'} and {free} free slot"
@@ -310,13 +387,26 @@ def state(run_gt, status, backlog):
     queued = _int(raw.get("queued_total"), len(rows))
     ready = _int(raw.get("queued_ready"), sum(1 for r in rows if not r.get("blocked")))
     paused = bool(raw.get("paused"))
+    # Defaulting to True when `gt status` does not carry the field: a read that failed
+    # to say must not be reported as a daemon that is down. Ignorance is not a stop —
+    # everything here that acts on this list refuses on what it KNOWS, and asks when it
+    # does not (dispatch.py).
     daemon_up = bool(((status or {}).get("daemon") or {}).get("running", True))
-    verdict, headline, reason = _verdict(paused, cap, queued, ready, daemon_up)
+    stopped = stops(paused, daemon_up, cap["max"])
+    verdict, headline, reason = _verdict(stopped, cap, queued, ready)
     return {
         "state": verdict,
         "headline": headline,
         "reason": reason,
         "notes": _notes(cap, cap["free"]),
+        # Every stop, not just the one the headline could carry. This is what the panel
+        # draws a badge per, what the Overview's Scheduled card styles itself off, and
+        # what dispatch.py refuses on — one list, three readers, no second opinion.
+        "stops": stopped,
+        # Whether the scheduler is in the loop at all. Under direct dispatch a sling
+        # spawns an agent itself, so neither stop above applies and this says why the
+        # list is empty in a town that is plainly paused.
+        "deferred": cap["max"] > 0,
         "paused": paused,
         "capacity": cap,
         "totals": {"queued": queued, "ready": ready, "blocked": max(0, queued - ready)},
