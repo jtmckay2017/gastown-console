@@ -259,7 +259,8 @@ POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="gt")
 # The slow cadences are tuned for steady state; making a panel that has nothing to show
 # wait three minutes for a second attempt is not what they are for.
 COLD_RETRY = 8
-_cache = {n: {"data": None, "error": None, "at": 0.0, "loading": True, "due": 0.0, "inflight": False}
+_cache = {n: {"data": None, "error": None, "at": 0.0, "loading": True, "due": 0.0,
+              "inflight": False, "started": 0.0}
           for n in READS}
 _guard = threading.Lock()
 
@@ -298,27 +299,59 @@ def refresh(name):
             _cache[name]["inflight"] = False
         return
     source, interval = READS[name]
-    data, err = run_gt(source) if isinstance(source, list) else source()
-    with _guard:
-        e = _cache[name]
-        e["at"] = time.time()
-        e["due"] = e["at"] + (interval if data is not None or e["data"] is not None
-                              else min(interval, COLD_RETRY))
-        e["inflight"] = False
-        e["loading"] = False
-        if err and e["data"] is not None:
-            e["error"] = err          # a transient failure must not blank a live panel
-        else:
-            e["data"], e["error"] = data, err
+    data, err = None, None
+    try:
+        data, err = run_gt(source) if isinstance(source, list) else source()
+    except Exception as exc:                     # noqa: BLE001 - see below
+        # A read that raises must not take its panel out of the rotation. The
+        # scheduler only re-queues panels where `inflight` is false, so an
+        # exception escaping here used to leave that flag set forever: the panel
+        # stopped refreshing, kept its last good value, and showed no error —
+        # because the branch below deliberately preserves data through transient
+        # failures. On 2026-08-12 one `gt rig list` failure froze the rigs panel
+        # for 12.4 hours, through a rig being created and a fleet of agents
+        # starting and finishing. It looked like a live console the whole time.
+        err = f"read failed: {exc}"
+    finally:
+        with _guard:
+            e = _cache[name]
+            e["at"] = time.time()
+            e["due"] = e["at"] + (interval if data is not None or e["data"] is not None
+                                  else min(interval, COLD_RETRY))
+            e["inflight"] = False
+            e["loading"] = False
+            if err and e["data"] is not None:
+                e["error"] = err      # a transient failure must not blank a live panel
+            else:
+                e["data"], e["error"] = data, err
+
+
+# A read that hangs never returns, so no `finally` can rescue it — the thread and
+# the panel are both parked. STUCK_AFTER bounds how long a panel may claim to be
+# refreshing before the scheduler stops believing it and tries again. Generous on
+# purpose: `bd list --all` and `gt scheduler status` are genuinely slow, and
+# re-issuing a read that is merely slow costs a duplicate subprocess.
+STUCK_AFTER = 180.0
 
 
 def scheduler():
     while True:
         now = time.time()
         with _guard:
+            for n, e in _cache.items():
+                # Reclaim a panel whose refresh never came back. Without this a
+                # single hung `gt` call retires that panel for the life of the
+                # process, and the UI goes on drawing its last value as current.
+                if e["inflight"] and e["started"] and now - e["started"] > STUCK_AFTER:
+                    e["inflight"] = False
+                    e["due"] = 0.0
+                    if e["data"] is not None:
+                        e["error"] = (f"refresh exceeded {int(STUCK_AFTER)}s and was "
+                                      f"retried; showing the last value until it lands")
             due = [n for n, e in _cache.items() if not e["inflight"] and now >= e["due"]]
             for n in due:
                 _cache[n]["inflight"] = True
+                _cache[n]["started"] = now
         for n in due:
             POOL.submit(refresh, n)
         time.sleep(1)
@@ -331,21 +364,35 @@ def mark_due(*names):
             _cache[n]["due"] = 0.0
 
 
-def _view(entry, now):
+# How far past its own refresh interval a panel may drift before the console says
+# so. A panel is allowed to be a little late — a slow read, a busy pool — but a
+# panel that is many intervals behind is not late, it is wrong, and the reader
+# cannot tell the difference by looking. The console has always known the age;
+# it just never said it out loud (2026-08-12).
+STALE_AFTER_INTERVALS = 4
+
+
+def _view(entry, now, name=None):
+    age = round(now - entry["at"], 1) if entry["at"] else None
+    interval = READS[name][1] if name in READS else None
+    # `stale` is the console's own judgement, computed here rather than in the
+    # front end, so every surface that renders a panel inherits it and no reader
+    # has to know a panel's refresh interval to know whether to trust it.
+    stale = bool(age is not None and interval and age > interval * STALE_AFTER_INTERVALS)
     return {"data": entry["data"], "error": entry["error"], "loading": entry["loading"],
-            "age": round(now - entry["at"], 1) if entry["at"] else None}
+            "age": age, "interval": interval, "stale": stale}
 
 
 def panel(name):
     now = time.time()
     with _guard:
-        return _view(_cache[name], now)
+        return _view(_cache[name], now, name)
 
 
 def snapshot():
     now = time.time()
     with _guard:
-        panels = {n: _view(e, now) for n, e in _cache.items()}
+        panels = {n: _view(e, now, n) for n, e in _cache.items()}
     return {"at": now, "panels": panels}
 
 
@@ -398,12 +445,18 @@ def dispatch_bead(body, client):
     targets — an agent this console has never been told about is not somewhere it will
     hand an autonomous worker to.
 
+    The `queue` panel goes in for the fifth check (gc-5x4): whether anything in this
+    town can dispatch at all. It is the panel the page DREW rather than a fresh call —
+    both because a read may not happen on a request path, and because a refusal that
+    disagreed with what is on screen would be worse than none.
+
     This blocks for as long as spawning a polecat takes. That is the licence a POST has
     and a read never does; see CLAUDE.md."""
     with _guard:
         panel = _cache["backlog"]["data"]
     repos = [] if DEMO else beads.repos(_status(), TOWN)
-    payload, code = dispatch.apply(body, repos, panel, _status(), TOWN, DEMO, client)
+    payload, code = dispatch.apply(body, repos, panel, _status(), _last("queue"),
+                                   TOWN, DEMO, client)
     if code != 200:
         return payload, code
     patched = backlog.apply_write(panel, payload["rig"], payload["bead"], payload["prose"])
@@ -505,6 +558,13 @@ def respond_plan(body, client):
     are panels the scheduler already filled, so this is still two dict reads and a `bd`
     call, exactly like the review it follows.
 
+    The `queue` panel is the third, and it bounds nothing — it decides whether the work
+    this starts would actually run (gc-5x4). Under deferred dispatch a paused scheduler
+    takes a sling, queues it and reports success, so without this the console would have
+    said a revision started when nothing had. Same panel, same list and same reason as
+    dispatch.py's fifth check; what differs is the answer, and respond.py's header says
+    why it reports rather than refuses.
+
     It does NOT send the mail. The mail is `POST /api/mail`, posted by the front end
     immediately after this, unchanged since gc-ljj — waking an agent stays the one write
     that has ever meant that. If it fails, the front end posts back here with
@@ -513,7 +573,8 @@ def respond_plan(body, client):
     with _guard:
         panel = _cache["backlog"]["data"]
     repos = [] if DEMO else beads.repos(_status(), TOWN)
-    payload, code = respond.apply(body, repos, panel, _status(), DEMO, client)
+    payload, code = respond.apply(body, repos, panel, _status(), _last("queue"),
+                                  DEMO, client)
     if code != 200:
         return payload, code
     return _land_comment(payload, code)
@@ -782,6 +843,14 @@ if __name__ == "__main__":
     ap.add_argument("--token", default=None, help="require this token (auto-generated off localhost)")
     ap.add_argument("--no-auth", action="store_true", help="allow LAN binding with no token")
     ap.add_argument("--demo", action="store_true", help="serve synthetic data; never runs gt")
+    # The demo's other town, and the reason it exists is gc-5x4: five defects shipped
+    # because the console had only ever been looked at while the town was running, and
+    # every one of them overstated what was alive. A parked town is not a failure state
+    # to be simulated — it is the ordinary state of a town whose operator has gone to
+    # bed, and it must be as checkable as the healthy one. See demo.fixtures().
+    ap.add_argument("--parked", action="store_true",
+                    help="with --demo: the town is parked — scheduler paused, daemon "
+                         "stopped, nothing running")
     args = ap.parse_args()
 
     TOWN = args.town
@@ -814,10 +883,11 @@ if __name__ == "__main__":
     if DEMO:
         import demo
         seeded = time.time()
-        fixtures = demo.fixtures()
+        fixtures = demo.fixtures(parked=args.parked)
         for name, data in fixtures.items():
             _cache[name] = {"data": data, "error": None, "at": seeded,
-                            "loading": False, "due": float("inf"), "inflight": False}
+                            "loading": False, "due": float("inf"), "inflight": False,
+                            "started": 0.0}
         # The prose behind the planning pane lives beside the backlog panel rather than
         # in it, so the fixtures cannot carry it — `demo.fixtures()` must return exactly
         # the keys in READS. It is seeded the same way, from the same file, off the same
@@ -844,4 +914,6 @@ if __name__ == "__main__":
              f"OFF — bound to {args.bind}, which is not the loopback")
     print(f"  approve-and-dispatch: {where}")
     print(f"  run-the-latest:       {where}")
+    if DEMO and args.parked:
+        print("  fixtures:             a PARKED town — scheduler paused, daemon stopped")
     ThreadingHTTPServer((args.bind, args.port), Handler).serve_forever()

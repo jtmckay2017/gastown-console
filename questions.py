@@ -121,6 +121,10 @@ def _bead(bead, prose):
         return None
     return {"rig": "", "id": bead.get("id") or "", "title": bead.get("title") or "",
             "status": str(bead.get("status") or ""), "assignee": bead.get("assignee") or "",
+            # Carried so the operator's list can rank by consequence instead of recency.
+            # Without it every question sorts the same, and a parked plan's question
+            # reaches the top of the list purely by being new (hq-91tx.6).
+            "priority": bead.get("priority"),
             "updated": bead.get("updated_at") or bead.get("updated") or "",
             "sources": found, "answers": [], "answersError": None, "asked": False}
 

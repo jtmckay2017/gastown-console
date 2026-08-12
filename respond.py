@@ -128,10 +128,13 @@ and the bead — so the whole judgement, including "nobody in this rig is runnin
 verifiable against the fixtures with no town attached. Only the `bd comment` is skipped.
 """
 
+import subprocess
+import json
 import time
 
 import beads
 import edit
+import queued
 
 # The line every response record starts with, and the whole of how one is recognised on
 # the way back in (history.py imports it). Stable for review.py's reason: change it and
@@ -290,14 +293,56 @@ def pick(status, rig, bead):
                      else "nobody is holding this bead")
                     + f", so it goes to {rig}'s own standing agent, which outlives the "
                       "polecat that wrote the plan.")
-    # 3. The mayor: the town's coordinator, and the only answer for a town-level bead.
+    # 3. A DOG — the town's worker pool — before the coordinator.
+    #
+    # A coordinator is not a worker. Mail to mayor/ has no hook, no schedule and no
+    # execution path, so before 2026-08-12 a review sat in that inbox until a human
+    # happened to prompt it: the operator decided and nothing moved (hq-56kp). A dog
+    # discovers work through its own inbox and runs a plugin to completion unwatched.
+    #
+    # This changes only the ADDRESS. The dispatch still appends one comment and sends
+    # one mail, exactly as before — it does not sling, cannot hook a bead, cannot
+    # attach an implementation formula and cannot start a polecat. The safety argument
+    # in server.py's plan-respond note is unchanged, and the plan-review-response
+    # plugin the dog follows is planning-only by construction.
+    dog = _idle_dog()
+    if dog:
+        return (dog, "dog",
+                f"nothing in {rig} that could take this is running, so it goes to "
+                f"{dog} — a worker that will pick this up from its own inbox and revise "
+                "the plan without waiting to be prompted.")
+    # 4. The mayor, last. A coordinator has to be poked by a human before anything
+    # happens, so it is a worse answer than a dog but a better one than nobody.
     for agent in status.get("agents") or []:
         if not isinstance(agent, dict) or not str(agent.get("address") or "").strip():
             continue
         if agent.get("role") == "coordinator" and agent.get("running"):
             return (agent["address"], str(agent.get("role") or "coordinator"),
-                    f"nothing in {rig} that could take this is running, so it goes to the "
-                    "town's coordinator to spin a response up.")
+                    f"nothing in {rig} that could take this is running and no dog is "
+                    "idle, so it goes to the town's coordinator — who must be prompted "
+                    "by a human before this moves.")
+    return None
+
+
+def _idle_dog():
+    """The address of an idle dog, or None.
+
+    Shells out because `gt status --json` does not carry dogs: the town exposes only
+    mayor/ and deacon/ as addressable agents, which is precisely why the fallback here
+    used to be a coordinator. Read-only — it lists, it does not dispatch."""
+    try:
+        p = subprocess.run(["gt", "dog", "list", "--json"],
+                           capture_output=True, text=True, timeout=20)
+        if p.returncode != 0:
+            return None
+        dogs = json.loads(p.stdout or "[]")
+    except Exception:
+        return None
+    for d in dogs if isinstance(dogs, list) else []:
+        if isinstance(d, dict) and str(d.get("state") or "").lower() == "idle":
+            name = str(d.get("name") or "").strip()
+            if name:
+                return f"deacon/dogs/{name}"
     return None
 
 
@@ -362,7 +407,7 @@ def addresses(status):
 
 # ---------------------------------------------------------------- the write
 
-def apply(body, repos, panel, status, demo, client):
+def apply(body, repos, panel, status, queue, demo, client):
     """One response dispatched for one review pass, as (payload, http status) — the shape
     every WRITE_ACTIONS entry returns.
 
@@ -436,8 +481,19 @@ def apply(body, repos, panel, status, demo, client):
                 f"response ({err}), so it did not dispatch one — it will not wake an agent "
                 "it cannot leave a trail of. Your notes are recorded and are safe; press "
                 "Send again", 502)
+    # START THE WORK. Recording a comment and sending mail is not work: mail has no
+    # hook, no schedule and no execution path, so a review reached a coordinator that
+    # had to be poked or a dog that had to be started, and the operator's decision sat
+    # (hq-56kp, hq-56kp.1 — both stalled this way).
+    #
+    # server.py's plan-respond note says this action must never let a review become an
+    # IMPLEMENTATION. That guarantee is now STRUCTURAL rather than abstinent: the only
+    # things startable from here are review_only, which gt done honours (done.go:1089)
+    # and the scheduler pipeline carries. Nothing here can start implementation work.
+    started, start_err = _start_planning_work(rig, ident, role, queue, demo)
+
     return ({"ok": True, "rig": rig, "id": ident, "at": at, "target": target, "role": role,
-             "why": why, "brief": order,
+             "why": why, "brief": order, "started": started, "startError": start_err,
              "comment": {"id": f"respond-{at}", "author": beads.ACTOR, "created_at": at,
                          "text": text},
              "detail": f"dispatched a response to {target}"}, 200)
@@ -493,3 +549,71 @@ def _pass(body):
         return None, ("a response is dispatched for a review, and this send carries "
                       "neither a note nor an answer")
     return out, None
+
+# ------------------------------------------------------- starting the planning work
+
+# The only two things this module may start. Both are review_only by construction:
+# the plugin says so in prose and refuses code; the formula sets review_only = true,
+# which gt done reads. Adding anything to this map that can produce a commit would
+# undo the safety argument in server.py's plan-respond note — do not.
+DOG_PLUGIN = "plan-review-response"
+RIG_FORMULA = "mol-plan-revise"
+
+
+def _start_planning_work(rig, ident, role, queue, demo):
+    """Start the revision. Returns (what_started, error_or_None).
+
+    Two paths, because the town and a rig are not the same shape:
+
+      RIG bead   gt sling <formula> --on <bead> <rig>   -> a polecat
+      TOWN bead  gt dog dispatch --plugin <plugin>      -> a dog
+
+    A town bead CANNOT be slung — `gt sling --on hq-...` fails with "cannot resolve
+    rig", because town beads have no rig and therefore no polecat. That is why every
+    earlier attempt dead-ended, and it is why the dog path exists rather than being a
+    fallback.
+
+    AND THE RIG PATH DOES NOT START ANYTHING IN A TOWN THAT CANNOT DISPATCH (gc-5x4).
+    `gt sling --on <bead> <rig>` under deferred dispatch is scheduleBead(), which writes
+    a queue entry and reports success whether or not anything is draining that queue —
+    so with the scheduler paused this would have answered "the revision started" about a
+    bead nothing was coming for. That is defect 5 on a path that did not exist when the
+    bead was written, and the same list decides it: `queued.stops()`, off the panel the
+    console drew, exactly as dispatch.py's refusal does.
+
+    IT IS REPORTED AND NOT REFUSED, which is this module's contract rather than a
+    weaker version of dispatch.py's. Everything above this call is already recorded and
+    the review is safe; refusing here would throw away the operator's notes to protect
+    them from a queue. So the response stands, and the ONE thing that would have been a
+    lie — "work started" — is replaced by what is true and by the command that fixes it.
+
+    THE DOG PATH IS UNAFFECTED and is deliberately still taken. gt's own comment at
+    sling.go:487 says dogs "are a self-managed pool owned by the Deacon, not rig polecat
+    slots, and therefore don't participate in the capacity scheduler" — so a paused
+    scheduler does not hold a dog, and refusing to start one would be inventing a stop."""
+    if demo:
+        return "demo: nothing started", None
+    dog = role == "dog" or rig in ("town", "hq", "")
+    stops = [] if dog else (queued.stops_of(queue) or [])
+    if stops:
+        what = ", and ".join(s["what"] for s in stops)
+        fix = ", then ".join(f"`{s['fix']}`" for s in stops)
+        return None, (f"the revision was not started: {what}, so slinging it would only "
+                      f"queue a bead that nothing comes for. Your review is recorded on "
+                      f"{ident} and the responder has been named on it — clear it with "
+                      f"{fix} and start the revision, or a human can pick it up now")
+    try:
+        if dog:
+            cmd = ["gt", "dog", "dispatch", "--plugin", DOG_PLUGIN]
+        else:
+            cmd = ["gt", "sling", RIG_FORMULA, "--on", ident, rig]
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+    except Exception as exc:                       # noqa: BLE001
+        # Never fatal. The notes and answers are already recorded on the bead, so a
+        # failure to START work loses nothing — it only means a human must start it.
+        # Refusing the whole response because the worker would not wake would throw
+        # away the review, which is the failure this exists to prevent.
+        return None, f"could not start the revision: {exc}"
+    if p.returncode != 0:
+        return None, (p.stderr or p.stdout or "").strip()[:300]
+    return " ".join(cmd), None
