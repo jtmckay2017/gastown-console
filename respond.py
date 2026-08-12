@@ -480,8 +480,19 @@ def apply(body, repos, panel, status, demo, client):
                 f"response ({err}), so it did not dispatch one — it will not wake an agent "
                 "it cannot leave a trail of. Your notes are recorded and are safe; press "
                 "Send again", 502)
+    # START THE WORK. Recording a comment and sending mail is not work: mail has no
+    # hook, no schedule and no execution path, so a review reached a coordinator that
+    # had to be poked or a dog that had to be started, and the operator's decision sat
+    # (hq-56kp, hq-56kp.1 — both stalled this way).
+    #
+    # server.py's plan-respond note says this action must never let a review become an
+    # IMPLEMENTATION. That guarantee is now STRUCTURAL rather than abstinent: the only
+    # things startable from here are review_only, which gt done honours (done.go:1089)
+    # and the scheduler pipeline carries. Nothing here can start implementation work.
+    started, start_err = _start_planning_work(rig, ident, role, demo)
+
     return ({"ok": True, "rig": rig, "id": ident, "at": at, "target": target, "role": role,
-             "why": why, "brief": order,
+             "why": why, "brief": order, "started": started, "startError": start_err,
              "comment": {"id": f"respond-{at}", "author": beads.ACTOR, "created_at": at,
                          "text": text},
              "detail": f"dispatched a response to {target}"}, 200)
@@ -537,3 +548,43 @@ def _pass(body):
         return None, ("a response is dispatched for a review, and this send carries "
                       "neither a note nor an answer")
     return out, None
+
+# ------------------------------------------------------- starting the planning work
+
+# The only two things this module may start. Both are review_only by construction:
+# the plugin says so in prose and refuses code; the formula sets review_only = true,
+# which gt done reads. Adding anything to this map that can produce a commit would
+# undo the safety argument in server.py's plan-respond note — do not.
+DOG_PLUGIN = "plan-review-response"
+RIG_FORMULA = "mol-plan-revise"
+
+
+def _start_planning_work(rig, ident, role, demo):
+    """Start the revision. Returns (what_started, error_or_None).
+
+    Two paths, because the town and a rig are not the same shape:
+
+      RIG bead   gt sling <formula> --on <bead> <rig>   -> a polecat
+      TOWN bead  gt dog dispatch --plugin <plugin>      -> a dog
+
+    A town bead CANNOT be slung — `gt sling --on hq-...` fails with "cannot resolve
+    rig", because town beads have no rig and therefore no polecat. That is why every
+    earlier attempt dead-ended, and it is why the dog path exists rather than being a
+    fallback."""
+    if demo:
+        return "demo: nothing started", None
+    try:
+        if role == "dog" or rig in ("town", "hq", ""):
+            cmd = ["gt", "dog", "dispatch", "--plugin", DOG_PLUGIN]
+        else:
+            cmd = ["gt", "sling", RIG_FORMULA, "--on", ident, rig]
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+    except Exception as exc:                       # noqa: BLE001
+        # Never fatal. The notes and answers are already recorded on the bead, so a
+        # failure to START work loses nothing — it only means a human must start it.
+        # Refusing the whole response because the worker would not wake would throw
+        # away the review, which is the failure this exists to prevent.
+        return None, f"could not start the revision: {exc}"
+    if p.returncode != 0:
+        return None, (p.stderr or p.stdout or "").strip()[:300]
+    return " ".join(cmd), None
