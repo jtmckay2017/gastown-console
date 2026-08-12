@@ -128,6 +128,8 @@ and the bead — so the whole judgement, including "nobody in this rig is runnin
 verifiable against the fixtures with no town attached. Only the `bd comment` is skipped.
 """
 
+import subprocess
+import json
 import time
 
 import beads
@@ -290,14 +292,56 @@ def pick(status, rig, bead):
                      else "nobody is holding this bead")
                     + f", so it goes to {rig}'s own standing agent, which outlives the "
                       "polecat that wrote the plan.")
-    # 3. The mayor: the town's coordinator, and the only answer for a town-level bead.
+    # 3. A DOG — the town's worker pool — before the coordinator.
+    #
+    # A coordinator is not a worker. Mail to mayor/ has no hook, no schedule and no
+    # execution path, so before 2026-08-12 a review sat in that inbox until a human
+    # happened to prompt it: the operator decided and nothing moved (hq-56kp). A dog
+    # discovers work through its own inbox and runs a plugin to completion unwatched.
+    #
+    # This changes only the ADDRESS. The dispatch still appends one comment and sends
+    # one mail, exactly as before — it does not sling, cannot hook a bead, cannot
+    # attach an implementation formula and cannot start a polecat. The safety argument
+    # in server.py's plan-respond note is unchanged, and the plan-review-response
+    # plugin the dog follows is planning-only by construction.
+    dog = _idle_dog()
+    if dog:
+        return (dog, "dog",
+                f"nothing in {rig} that could take this is running, so it goes to "
+                f"{dog} — a worker that will pick this up from its own inbox and revise "
+                "the plan without waiting to be prompted.")
+    # 4. The mayor, last. A coordinator has to be poked by a human before anything
+    # happens, so it is a worse answer than a dog but a better one than nobody.
     for agent in status.get("agents") or []:
         if not isinstance(agent, dict) or not str(agent.get("address") or "").strip():
             continue
         if agent.get("role") == "coordinator" and agent.get("running"):
             return (agent["address"], str(agent.get("role") or "coordinator"),
-                    f"nothing in {rig} that could take this is running, so it goes to the "
-                    "town's coordinator to spin a response up.")
+                    f"nothing in {rig} that could take this is running and no dog is "
+                    "idle, so it goes to the town's coordinator — who must be prompted "
+                    "by a human before this moves.")
+    return None
+
+
+def _idle_dog():
+    """The address of an idle dog, or None.
+
+    Shells out because `gt status --json` does not carry dogs: the town exposes only
+    mayor/ and deacon/ as addressable agents, which is precisely why the fallback here
+    used to be a coordinator. Read-only — it lists, it does not dispatch."""
+    try:
+        p = subprocess.run(["gt", "dog", "list", "--json"],
+                           capture_output=True, text=True, timeout=20)
+        if p.returncode != 0:
+            return None
+        dogs = json.loads(p.stdout or "[]")
+    except Exception:
+        return None
+    for d in dogs if isinstance(dogs, list) else []:
+        if isinstance(d, dict) and str(d.get("state") or "").lower() == "idle":
+            name = str(d.get("name") or "").strip()
+            if name:
+                return f"deacon/dogs/{name}"
     return None
 
 
