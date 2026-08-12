@@ -243,9 +243,18 @@ async function load(fresh = false) {
     render();
     const ages = Object.values(state.snap.panels).map((p) => p.age).filter((a) => a != null);
     const oldest = ages.length ? Math.round(Math.max(...ages)) : 0;
+    // A panel the server has judged stale gets named, in units a person reads as
+    // wrong. "data ≤44663s old" was technically true for 12.4 hours while the rigs
+    // panel was frozen, and nobody read it as an alarm — which is the whole failure.
+    const stale = Object.entries(state.snap.panels)
+      .filter(([, p]) => p.stale)
+      .map(([n, p]) => `${n} ${humanAge(p.age)}`);
+    $("#updated").classList.toggle("is-stale", stale.length > 0);
     $("#updated").textContent = anyLoading()
       ? "loading panels…"
-      : `updated ${new Date().toLocaleTimeString()} · data ≤${oldest}s old`;
+      : stale.length
+        ? `⚠ STALE — not refreshing: ${stale.join(", ")} · everything else ≤${oldest}s old`
+        : `updated ${new Date().toLocaleTimeString()} · data ≤${oldest}s old`;
     if (anyLoading()) setTimeout(() => load(false), 1500);
   } catch (e) {
     $("#updated").textContent = `refresh failed — ${e.message}`;
@@ -279,6 +288,13 @@ function errNote(name) {
 }
 const empty = (msg) => `<div class="empty">${esc(msg)}</div>`;
 const SKEL = '<div class="skeleton"></div><div class="skeleton"></div>';
+// Ages are read by people, not machines. 44663 reads as a number; "12h behind"
+// reads as a problem.
+const humanAge = (s) => (s == null ? "unknown"
+  : s < 90 ? `${Math.round(s)}s behind`
+  : s < 5400 ? `${Math.round(s / 60)}m behind`
+  : `${(s / 3600).toFixed(1)}h behind`);
+
 const loadingOf = (n) => panel(n).loading && panel(n).data == null;
 const anyLoading = () => Object.keys(state.snap?.panels || {}).some(loadingOf);
 
