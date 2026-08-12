@@ -7290,6 +7290,33 @@ function qMessageLines(rows) {
     fence inside an OPEN QUESTIONS section is carried by both of that read's cuts, and the
     same question twice in a list of what is waiting would be one decision that looks like
     two. */
+/* A question with options and a recommendation is one tap and can be cleared from a
+   phone. A prose question needs a keyboard and several minutes. Interleaving them makes
+   the whole queue read as expensive, so the cheap ones never get cleared — which is the
+   opposite of what the plans themselves argue for ("decisions cleared per minute").
+   qCheap splits the list; qRank orders within each half. */
+const qCheap = (r) => r.options > 0 && r.rec;
+
+/* Rank by consequence, not recency. The list was "newest first", so a question on a
+   parked plan reached the top by being new while a question blocking a working agent
+   sat below it (hq-91tx.6). Lower sorts first. */
+function qWeight(r) {
+  const active = r.status === "in_progress" || r.status === "hooked";
+  const pri = typeof r.priority === "number" ? r.priority : 3;
+  // Blocking a live agent outranks everything: something is stopped until it is answered.
+  return (active ? 0 : 10) + pri;
+}
+
+function qRank(a, b) {
+  // Cheap first, so a sofa-and-phone pass can clear real decisions.
+  if (qCheap(a) !== qCheap(b)) return qCheap(a) ? -1 : 1;
+  const d = qWeight(a) - qWeight(b);
+  if (d) return d;
+  // Same weight: keep one plan's questions together rather than interleaved, so the
+  // unit of attention is the plan.
+  return (a.id || "").localeCompare(b.id || "");
+}
+
 function qWaiting() {
   const p = panel("questions");
   const d = p.data || {};
@@ -7307,10 +7334,12 @@ function qWaiting() {
         seen.add(k);
         rows.push({ rig: b.rig, id: b.id, title: b.title, status: b.status,
           assignee: b.assignee, ask: q.ask, options: q.options.length,
-          rec: !!(q.rec && q.rec.i >= 0), key: qKey(q.field, q.ask) });
+          rec: !!(q.rec && q.rec.i >= 0), key: qKey(q.field, q.ask),
+          priority: b.priority });
       }
     }
   }
+  rows.sort(qRank);
   return { rows, unchecked, skipped: d.skipped || 0, waiting: !!d.waiting,
     loading: p.loading, error: p.error };
 }
@@ -7334,6 +7363,10 @@ function qStillOpen(rig, ident, answering) {
 /* How many rows the list draws before it says how many more there are. A list of
    decisions is only useful if it can be cleared, and a hundred of them is a backlog
    rather than five minutes on a sofa. */
+/* Said in the header because the split is the point: a queue of 8 that contains 3
+   one-tap decisions is a very different afternoon from 8 essays. */
+const qCheapCount = (rows) => rows.filter(qCheap).length;
+
 const Q_WAIT_ROWS = 24;
 
 function qWaitingHtml() {
@@ -7354,7 +7387,9 @@ function qWaitingHtml() {
   return `<section class="q-waiting">
     <h2 class="section-head">Waiting on you <span class="muted">${esc(w.rows.length)}</span></h2>
     <p class="plans-index-note muted">Open questions across every plan this town has not
-      closed, newest first. Answering one is done on its plan, with the plan around it.</p>
+      closed. ${esc(qCheapCount(w.rows))} can be answered in one tap; the rest need
+      writing. Ordered by what they hold up, not by when they were asked. Answering one is
+      done on its plan, with the plan around it.</p>
     ${w.error ? `<div class="error-note">${esc(w.error)}</div>` : ""}
     ${shown.map((r) => `
       <!-- Deliberately NOT data-rig/data-plan, which are the index row's own attributes:
